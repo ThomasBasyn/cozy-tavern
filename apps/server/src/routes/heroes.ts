@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { and, desc, eq } from "drizzle-orm";
 import { db } from "../db/client.js";
-import { characters } from "../db/schema.js";
+import { characters, campaignCharacters } from "../db/schema.js";
 import { requireAuth } from "../lib/auth.js";
 import { buildSchema, deriveSheet, finalScores, type Build } from "../game/character.js";
 import { SLOTS, deriveHeroSheet, equip, initialState, slotsFor, type HeroState, type Slot } from "../game/hero.js";
@@ -137,6 +137,18 @@ export async function heroRoutes(app: FastifyInstance): Promise<void> {
       personality: build.personality, backstory: build.backstory,
     }).where(eq(characters.id, row.id)).returning();
     return heroPayload(updated!);
+  });
+
+  /** Permanent delete. The UI asks the player to type a confirmation word first. */
+  app.delete<{ Params: { id: string } }>("/api/heroes/:id", async (req, reply) => {
+    const body = z.object({ confirm: z.literal(true) }).safeParse(req.body);
+    if (!body.success) return reply.code(400).send({ error: "Deleting a hero needs confirmation" });
+    const row = await own(req.params.id, req.user!.id, "hero");
+    if (!row) return reply.code(404).send({ error: "Hero not found" });
+    const used = await db.select({ id: campaignCharacters.id }).from(campaignCharacters).where(eq(campaignCharacters.characterId, row.id)).limit(1);
+    if (used.length) return reply.code(409).send({ error: "This hero is part of a campaign. Remove them from the campaign first." });
+    await db.delete(characters).where(eq(characters.id, row.id));
+    return { ok: true };
   });
 
   app.post<{ Params: { id: string } }>("/api/heroes/:id/archive", async (req, reply) => {

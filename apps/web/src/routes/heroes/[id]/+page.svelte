@@ -46,6 +46,23 @@
     try { hero = await api<Hero>(`/api/heroes/${hero!.id}/bio`, { method: "PUT", json: draft }); editing = false; saveMsg = "Saved."; }
     catch (e) { saveMsg = (e as Error).message; }
   }
+  /* permanent delete with a typed confirmation word */
+  const WORDS = ["ember", "lantern", "goblin", "tavern", "dragon", "candle", "raven", "anvil", "thistle", "barrel", "harbor", "willow", "cinder", "falcon", "marble"];
+  let delOpen = $state(false);
+  let delWord = $state("");
+  let delInput = $state("");
+  let delError = $state("");
+  let deleting = $state(false);
+  function openDelete() { delWord = WORDS[Math.floor(Math.random() * WORDS.length)]!; delInput = ""; delError = ""; delOpen = true; }
+  async function confirmDelete() {
+    if (delInput.trim().toLowerCase() !== delWord) return;
+    deleting = true;
+    try {
+      await api(`/api/heroes/${hero!.id}`, { method: "DELETE", json: { confirm: true } });
+      goto("/characters");
+    } catch (e) { delError = (e as Error).message; } finally { deleting = false; }
+  }
+
   async function archive() {
     if (!confirm(`${hero!.archived ? "Bring back" : "Archive"} ${hero!.build.name}?`)) return;
     await api(`/api/heroes/${hero!.id}/archive`, { method: "POST", json: { archived: !hero!.archived } });
@@ -79,6 +96,7 @@
     <div class="acts">
       <button class="ghost" onclick={startEdit}>Edit story</button>
       <button class="ghost" onclick={archive}>{hero.archived ? "Unarchive" : "Archive"}</button>
+      <button class="danger" onclick={openDelete}>Delete</button>
     </div>
   </header>
 
@@ -233,7 +251,31 @@
   <p class="faint">Unrolling the scrolls…</p>
 {/if}
 
+{#if delOpen && hero}
+  <div class="backdrop" role="presentation" onclick={(e) => { if (e.target === e.currentTarget) delOpen = false; }}>
+    <div class="modal panel" role="dialog" aria-modal="true" aria-labelledby="del-title">
+      <h2 id="del-title">Delete {hero.build.name} forever?</h2>
+      <p>This removes the hero, their inventory and their deeds. <strong>It can't be undone.</strong> The template they came from is kept.</p>
+      <p>If you only want them out of sight, use <em>Archive</em> instead.</p>
+      <label for="del-in">Type <strong class="word">{delWord}</strong> to confirm</label>
+      <input id="del-in" bind:value={delInput} autocomplete="off" autocapitalize="none" spellcheck="false"
+        onkeydown={(e) => { if (e.key === "Enter") confirmDelete(); if (e.key === "Escape") delOpen = false; }} />
+      {#if delError}<div class="msg error">{delError}</div>{/if}
+      <div class="row" style="margin-top: 1rem; justify-content: flex-end">
+        <button class="ghost" onclick={() => (delOpen = false)}>Cancel</button>
+        <button class="danger solid" disabled={delInput.trim().toLowerCase() !== delWord || deleting} onclick={confirmDelete}>{deleting ? "Deleting…" : "Delete forever"}</button>
+      </div>
+    </div>
+  </div>
+{/if}
+
 <style>
+  .backdrop { position: fixed; inset: 0; z-index: 200; background: #000b; display: grid; place-items: center; padding: 1rem; }
+  .modal { width: min(460px, 100%); border-color: #c4553f88; }
+  .modal h2 { color: #f0b3a6; }
+  .word { color: var(--gold); font-family: var(--font-mono); font-size: 1.05rem; letter-spacing: 0.05em; }
+  button.danger.solid { background: #8e3527; color: #fff; border-color: #c4553f; }
+  button.danger.solid:disabled { background: transparent; color: var(--red); }
   .crumbs { font-family: var(--font-display); font-size: 0.75rem; letter-spacing: 0.06em; color: var(--ink-faint); }
   .crumbs a { color: var(--gold-2); text-decoration: none; }
   .hero-head { display: flex; align-items: center; gap: 1rem; padding-bottom: 1rem; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
