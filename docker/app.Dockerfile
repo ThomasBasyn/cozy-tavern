@@ -23,5 +23,5 @@ COPY --from=build /app/apps/server/drizzle ./apps/server/drizzle
 COPY --from=build /app/apps/server/public ./apps/server/public
 WORKDIR /app/apps/server
 USER node
-EXPOSE 3300
+EXPOSE 3310
 CMD ["node", "dist/index.js"]

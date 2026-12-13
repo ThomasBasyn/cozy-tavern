@@ -29,19 +29,23 @@ Coming later: SvelteKit (PWA), PixiJS board, pg-boss jobs, Kokoro TTS.
 git clone https://github.com/ThomasBasyn/cozy-tavern.git
 cd cozy-tavern
 cp .env.example .env
-# Fill in POSTGRES_PASSWORD, SESSION_SECRET and ENCRYPTION_KEY:
-openssl rand -hex 32   # run once per secret
-nano .env
+# Fill in the three secrets with random values:
+sed -i "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(openssl rand -hex 32)/; s/^SESSION_SECRET=.*/SESSION_SECRET=$(openssl rand -hex 32)/; s/^ENCRYPTION_KEY=.*/ENCRYPTION_KEY=$(openssl rand -hex 32)/" .env
+# Keep a copy of .env in your password manager (never in git)
+
+# Create the data folder yourself, otherwise Docker creates it as root
+# and the app (uid 1000) can't write to it
+mkdir -p data && sudo chown -R 1000:1000 data
 
 docker compose up -d --build
 docker compose logs -f app        # wait for "Migrations up to date."
-curl http://127.0.0.1:3300/api/health
+curl http://127.0.0.1:3310/api/health
 ```
 
 ### HTTPS over Tailscale
 
 ```bash
-sudo tailscale serve --bg 3300
+sudo tailscale serve --bg 3310
 tailscale serve status            # shows https://<host>.<tailnet>.ts.net
 ```
 
