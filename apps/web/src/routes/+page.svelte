@@ -2,15 +2,18 @@
   import { api, type Budget } from "#lib/api.ts";
   import { session } from "#lib/session.svelte.ts";
   import BudgetBar from "#lib/BudgetBar.svelte";
+  import HeroCard from "#lib/hero/HeroCard.svelte";
 
   let budget = $state<Budget | null>(null);
   let hasKey = $state(true);
   let chars = $state<{ id: string; name: string; summary: string; complete: boolean }[]>([]);
+  let heroes = $state<{ id: string; name: string; level: number; className: string; classLabel: string; epithet: string }[]>([]);
 
   $effect(() => {
     api<Budget>("/api/budget").then((b) => (budget = b)).catch(() => {});
     api<{ hasKey: boolean }>("/api/settings").then((s) => (hasKey = s.hasKey)).catch(() => {});
     api<typeof chars>("/api/characters").then((r) => (chars = r)).catch(() => {});
+    api<typeof heroes>("/api/heroes").then((r) => (heroes = r)).catch(() => {});
   });
 </script>
 
@@ -33,12 +36,12 @@
 </div>
 
 <div class="panel">
-  <div class="row" style="justify-content: space-between"><h2 style="margin: 0">Characters</h2><a class="btn" href="/characters/new">New character</a></div>
-  {#if chars.length}
-    <ul class="chars">{#each chars.slice(0, 5) as c (c.id)}<li><a href="/characters/{c.id}">{c.name}</a> <span class="faint">· {c.summary.split(" · ").slice(1).join(" · ")}{c.complete ? "" : " · draft"}</span></li>{/each}</ul>
-    <a href="/characters">All characters →</a>
+  <div class="row" style="justify-content: space-between"><h2 style="margin: 0">Heroes</h2><a href="/characters">All characters →</a></div>
+  {#if heroes.length}
+    <div class="herocards">{#each heroes.slice(0, 4) as h (h.id)}<HeroCard {...h} />{/each}</div>
   {:else}
-    <p class="faint" style="margin-top: 0.6rem">No heroes yet. Create one to start your first adventure.</p>
+    <p class="faint" style="margin-top: 0.6rem">No heroes yet. {chars.length ? "Finish a template and press Create character." : "Start with a template."}</p>
+    <a class="btn" href={chars.length ? "/characters" : "/characters/new"}>{chars.length ? "Go to templates" : "New template"}</a>
   {/if}
 </div>
 
@@ -51,6 +54,5 @@
 
 <style>
   .hero { margin: 1rem 0 1.5rem; }
-  .chars { list-style: none; padding: 0; margin: 0.8rem 0; }
-  .chars li { padding: 0.25rem 0; border-bottom: 1px solid #4a3a2844; }
+  .herocards { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 0.8rem; margin-top: 0.8rem; }
 </style>

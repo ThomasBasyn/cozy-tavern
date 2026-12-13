@@ -94,12 +94,12 @@ export async function characterRoutes(app: FastifyInstance): Promise<void> {
     const rows = await db.select({
       id: characters.id, name: characters.name, summary: characters.summary, level: characters.level,
       complete: characters.complete, className: characters.className, species: characters.species, updatedAt: characters.updatedAt,
-    }).from(characters).where(eq(characters.ownerUserId, req.user!.id)).orderBy(desc(characters.updatedAt));
+    }).from(characters).where(and(eq(characters.ownerUserId, req.user!.id), eq(characters.kind, "template"))).orderBy(desc(characters.updatedAt));
     return rows;
   });
 
   app.get<{ Params: { id: string } }>("/api/characters/:id", async (req, reply) => {
-    const [row] = await db.select().from(characters).where(and(eq(characters.id, req.params.id), eq(characters.ownerUserId, req.user!.id)));
+    const [row] = await db.select().from(characters).where(and(eq(characters.id, req.params.id), eq(characters.ownerUserId, req.user!.id), eq(characters.kind, "template")));
     if (!row?.build) return reply.code(404).send({ error: "Character not found" });
     const build = buildSchema.parse(row.build);
     return { id: row.id, build, sheet: deriveSheet(build), updatedAt: row.updatedAt };
@@ -120,7 +120,7 @@ export async function characterRoutes(app: FastifyInstance): Promise<void> {
     if (!p.build.name) return reply.code(400).send({ error: "Give your character a name" });
     const sheet = deriveSheet(p.build);
     const res = await db.update(characters).set(rowValues(p.build, sheet))
-      .where(and(eq(characters.id, req.params.id), eq(characters.ownerUserId, req.user!.id))).returning({ id: characters.id });
+      .where(and(eq(characters.id, req.params.id), eq(characters.ownerUserId, req.user!.id), eq(characters.kind, "template"))).returning({ id: characters.id });
     if (!res.length) return reply.code(404).send({ error: "Character not found" });
     return { id: req.params.id, sheet };
   });
@@ -135,6 +135,7 @@ export async function characterRoutes(app: FastifyInstance): Promise<void> {
 
   app.delete<{ Params: { id: string } }>("/api/characters/:id", async (req, reply) => {
     const used = await db.select({ id: campaignCharacters.id }).from(campaignCharacters).where(eq(campaignCharacters.characterId, req.params.id)).limit(1);
+    // a template that heroes were made from can still be deleted: heroes keep their own copy of the build
     if (used.length) return reply.code(409).send({ error: "This character is part of a campaign. Remove it from the campaign first." });
     const res = await db.delete(characters).where(and(eq(characters.id, req.params.id), eq(characters.ownerUserId, req.user!.id))).returning({ id: characters.id });
     if (!res.length) return reply.code(404).send({ error: "Character not found" });

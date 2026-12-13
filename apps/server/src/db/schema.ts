@@ -148,6 +148,13 @@ export const characters = pgTable("characters", {
   build: jsonb("build").$type<Record<string, unknown>>(),
   complete: boolean("complete").notNull().default(false),
   summary: text("summary").notNull().default(""),
+  /** "template" = editable in the creator, "hero" = finalized, playable character. */
+  kind: text("kind").$type<"template" | "hero">().notNull().default("template"),
+  /** For heroes: the template they were created from. */
+  templateId: uuid("template_id"),
+  /** For heroes: live state (hp, inventory with equipped slots, coins, deeds). */
+  state: jsonb("state").$type<Record<string, unknown>>(),
+  archived: boolean("archived").notNull().default(false),
   ...timestamps,
 });
 

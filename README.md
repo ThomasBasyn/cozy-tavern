@@ -117,6 +117,17 @@ The creator walks through 10 steps: Concept, Species, Class, Background, Abiliti
 - **Quick character with AI:** one sentence becomes a complete, rules-valid character that you can then edit. "Fill in what's missing" keeps your choices and completes the rest.
 - **Validation:** every choice is checked on the server. A draft can be saved, and the sheet lists what is still missing. `apps/server/test` builds every class × species × level × background combination (3780 builds) and checks each one is valid.
 
+## Templates and heroes
+
+- **Templates** live in the creator. You can edit, copy and save them as drafts.
+- **Create character** turns a finished template into a **hero**. The template stays, so you can make more heroes from it.
+- A **hero** has its own page with tabs: Character sheet, Features, Skills, Spells, Equipment, Bio and Deeds.
+  - Equipment packs are unpacked into their contents.
+  - The Equipment tab has 12 slots and an inventory grid. Drag items onto slots with the mouse or with touch, or tap an item and use its equip buttons.
+  - AC and attacks come from what the hero actually wears and holds. A two-handed weapon takes both hands.
+- The rules of a hero (class, stats) are fixed and change later through play and level-ups. Name, story and looks can still be edited.
+- Item icons and the portrait emblems are original SVG artwork. Painted portraits and item art come in phase 3.
+
 ## AI calls and costs
 
 Every AI call goes through `apps/server/src/ai/openrouter.ts`:

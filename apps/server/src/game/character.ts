@@ -645,7 +645,7 @@ export function deriveSheet(b: Build): Sheet {
     weaponMasteries: b.weaponMasteries.map((w) => o.items.find((i) => i.index === w)?.name ?? w),
     inventory: inv.items.map(({ name, qty }) => ({ name, qty })),
     gold: { gp: Math.floor(Math.max(0, inv.goldCp) / 100), sp: Math.floor((Math.max(0, inv.goldCp) % 100) / 10), cp: Math.max(0, inv.goldCp) % 10 },
-    summary: `${b.name || "Unnamed"} · ${sp?.name ?? "?"}${lineageName} ${c?.name ?? "?"}${subName} ${level} · ${bgName}`,
+    summary: [b.name || "Unnamed", [sp ? `${sp.name}${lineageName}` : "", c ? `${c.name}${subName}` : "", c || sp ? String(level) : ""].filter(Boolean).join(" ") || "No species or class yet", bgName].filter(Boolean).join(" · "),
   };
 }
 

@@ -75,3 +75,41 @@ describe("gear and gold", () => {
     expect(s.inventory.find((i) => i.name === "Arrows")?.qty).toBe(20);
   });
 });
+
+import { initialState, equip, deriveHeroSheet, slotsFor } from "../src/game/hero.js";
+
+describe("heroes", () => {
+  const build = autoComplete({ name: "Pip", className: "rogue", species: "halfling", level: 1, background: "criminal" } as never);
+  const sheet = deriveSheet(build);
+  const state = initialState(build, sheet);
+
+  it("unpacks packs and equips armor + a weapon", () => {
+    expect(state.inventory.some((i) => i.name === "Burglar's Pack")).toBe(false);
+    expect(state.inventory.some((i) => i.slot === "body")).toBe(true);
+    expect(state.inventory.some((i) => i.slot === "mainHand")).toBe(true);
+    expect(deriveHeroSheet(build, state).ac.value).toBe(sheet.ac.value);
+  });
+  it("AC drops when armor is unequipped", () => {
+    const armor = state.inventory.find((i) => i.slot === "body")!;
+    const s2 = equip(state, armor.id, null);
+    expect(deriveHeroSheet(build, s2).ac.value).toBeLessThan(sheet.ac.value);
+  });
+  it("refuses wrong slots and handles two-handed weapons", () => {
+    const armor = state.inventory.find((i) => i.slot === "body")!;
+    expect(() => equip(state, armor.id, "head")).toThrow();
+    expect(slotsFor("greatsword")).toEqual(["mainHand"]);
+    expect(slotsFor("shield")).toEqual(["offHand"]);
+    expect(slotsFor("dagger")).toEqual(["mainHand", "offHand"]);
+    const s2 = structuredClone(state);
+    s2.inventory.push({ id: "gs", index: "greatsword", name: "Greatsword", qty: 1, slot: null }, { id: "sh", index: "shield", name: "Shield", qty: 1, slot: "offHand" });
+    const s3 = equip(s2, "gs", "mainHand");
+    expect(s3.inventory.find((i) => i.id === "sh")!.slot).toBeNull();
+  });
+  it("splits a stack when equipping one", () => {
+    const s2 = structuredClone(state);
+    s2.inventory.push({ id: "dg", index: "dagger", name: "Dagger", qty: 3, slot: null });
+    const s3 = equip(s2, "dg", "offHand");
+    expect(s3.inventory.find((i) => i.id === "dg")!.qty).toBe(2);
+    expect(s3.inventory.filter((i) => i.index === "dagger" && i.slot === "offHand")).toHaveLength(1);
+  });
+});

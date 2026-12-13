@@ -2,6 +2,7 @@
   import { goto } from "$app/navigation";
   import { tick } from "svelte";
   import { creator, STEPS } from "./state.svelte.ts";
+  import { api } from "../api.ts";
   import SheetView from "./SheetView.svelte";
   import StepConcept from "./StepConcept.svelte";
   import StepSpecies from "./StepSpecies.svelte";
@@ -24,6 +25,15 @@
     await tick();
     document.querySelector(".step.active")?.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" });
   }
+  async function createHero() {
+    const id = creator.dirty || !creator.id ? await creator.save() : creator.id;
+    if (!id) return;
+    try {
+      const r = await api<{ heroId: string }>(`/api/characters/${id}/finalize`, { method: "POST" });
+      goto(`/heroes/${r.heroId}`);
+    } catch (e) { creator.error = (e as Error).message; }
+  }
+
   async function save() {
     const wasNew = !creator.id;
     const id = await creator.save();
@@ -63,7 +73,12 @@
               <button class="ghost" onclick={() => creator.autocomplete()} disabled={creator.busy}>Fill these in for me</button>
             </div>
           {:else}
-            <div class="msg ok">Everything checks out. This character follows the SRD 5.2 rules.</div>
+            <div class="msg ok">Everything checks out. This character follows the SRD 5.2 rules.
+              <div class="row" style="margin-top: 0.6rem">
+                <button onclick={createHero} disabled={creator.busy}>Create character</button>
+                <span class="small">Turns this template into a playable hero. The template stays for reuse.</span>
+              </div>
+            </div>
           {/if}
           <div style="margin-top: 1rem"><SheetView sheet={creator.sheet} full /></div>
         {/if}

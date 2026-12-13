@@ -83,6 +83,9 @@ export interface CreatorOptions {
     index: string; name: string; categories: string[]; costCp: number; weight: number | null;
     /** Items sold in bundles (20 arrows, 50 ball bearings…): costCp buys this many. */
     bundle: number;
+    /** Equipment packs: what's inside (unpacked when a hero is created). */
+    contents?: { index: string; qty: number }[];
+    description?: string;
     armor?: { base: number; dexBonus: boolean; maxBonus: number | null; stealthDisadvantage: boolean; strMin: number };
     weapon?: { damage: string | null; damageType: string | null; twoHanded: string | null; properties: string[]; mastery: string | null; range: { normal: number; long?: number } | null };
   }[];
@@ -339,6 +342,8 @@ export function creatorOptions(): CreatorOptions {
       index: e.index, name: e.name, categories: cats, costCp: PRICE_FIXES_CP[e.index] ?? costInCp(e.cost), weight: e.weight ?? null,
       bundle: typeof e.quantity === "number" && e.quantity > 1 ? e.quantity : 1,
     };
+    if (Array.isArray(e.contents)) item.contents = e.contents.map((c: any) => ({ index: c.item.index, qty: c.quantity ?? 1 }));
+    if (e.description) item.description = cleanText(Array.isArray(e.description) ? e.description.join("\n") : String(e.description));
     if (e.armor_class) {
       item.armor = {
         base: e.armor_class.base, dexBonus: !!e.armor_class.dex_bonus, maxBonus: e.armor_class.max_bonus ?? null,
