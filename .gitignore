@@ -1,8 +1,9 @@
 node_modules/
 dist/
 .env
-data/
-music/
+# Only the root data folder (generated assets), NOT packages/srd/data
+/data/
+/music/
 *.log
 .DS_Store
 .vscode/*

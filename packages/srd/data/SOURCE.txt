@@ -1,0 +1,9 @@
+Source: https://github.com/5e-bits/5e-database  (src/2024/en, commit of 2026-10-02)
+Repository code: MIT License (c) Adrian Padua, Christopher Ward.
+
+This data includes material from the System Reference Document 5.2 ("SRD 5.2")
+by Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd.
+The SRD 5.2 is licensed under the Creative Commons Attribution 4.0 International
+License, available at https://creativecommons.org/licenses/by/4.0/legalcode.
+
+To update: replace the JSON files with a newer copy from src/2024/en.
