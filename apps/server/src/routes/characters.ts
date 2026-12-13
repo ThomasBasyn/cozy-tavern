@@ -46,7 +46,9 @@ export async function characterRoutes(app: FastifyInstance): Promise<void> {
     const opts = creatorOptions();
     etag ??= `"${createHash("sha1").update(JSON.stringify(opts)).digest("hex").slice(0, 16)}"`;
     if (req.headers["if-none-match"] === etag) return reply.code(304).send();
-    reply.header("ETag", etag).header("Cache-Control", "private, max-age=3600");
+    // no-cache = the browser may keep a copy but must check the ETag every time,
+    // so new prices/rules show up right after an update (a 304 costs almost nothing)
+    reply.header("ETag", etag).header("Cache-Control", "private, no-cache");
     return opts;
   });
 
