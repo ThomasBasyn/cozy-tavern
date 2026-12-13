@@ -3,7 +3,7 @@
 A self-hosted AI Dungeon Master for solo and small-party D&D 5e (SRD 5.2).
 Runs as a Docker Compose stack on a home server and is reached over Tailscale.
 
-> Status: **Phase 1c**. Login, Settings (encrypted OpenRouter key, model per task with live prices, budget cap) and the OpenRouter client (streaming, retries, fallback, cost log) are in place. There is no gameplay yet.
+> Status: **Phase 1d**. Login, Settings, the OpenRouter client and the full character creator are in place. Campaign play starts in 1e.
 
 ## Core ideas
 
@@ -71,7 +71,7 @@ docker compose up -d db                       # only the database
 # and temporarily add  ports: ["127.0.0.1:5432:5432"]  under the db service
 pnpm dev            # builds packages/*, then starts the server with hot reload (port 3320)
 pnpm --filter @cozytavern/web dev   # UI with hot reload on :5173, proxies /api to :3320
-pnpm test           # rules engine unit tests (Vitest)
+pnpm test           # rules engine + character creator tests (Vitest)
 pnpm seed:srd       # seed SRD monsters into your local database
 ```
 
@@ -87,6 +87,7 @@ pnpm seed:srd       # seed SRD monsters into your local database
 apps/web/           SvelteKit SPA (served by the Fastify server from apps/web/build)
 apps/server/        Fastify API, Drizzle schema + migrations
   src/ai/           OpenRouter client, model defaults, catalog, budget
+  src/game/         character creator: options, validation, sheet, autocomplete, AI quick build
   src/db/           schema.ts, client, migrator
   src/routes/       HTTP routes
   src/scripts/      seed-srd (and later: backup, import/export)
@@ -97,6 +98,24 @@ packages/srd/       SRD 5.2 JSON data + loader
 docker/             Dockerfile(s)
 data/               generated assets (gitignored)
 ```
+
+## Character creator
+
+The creator walks through 10 steps: Concept, Species, Class, Background, Abilities, Skills, Spells, Gear, Story & looks, and Review. A live character sheet updates next to it as you choose.
+
+- **Everything from SRD 5.2:**
+  - 9 species with 24 lineages and ancestries
+  - 12 classes with subclasses
+  - 4 backgrounds, plus a *custom background* (your choice of 3 abilities, 2 skills, a tool and an Origin feat)
+  - origin, general and fighting-style feats, and epic boons
+  - weapon masteries and eldritch invocations
+  - 339 spells (wizards keep a spellbook)
+  - starting gear packages and a shop
+- **Ability scores** with point buy, standard array, 4d6 drop lowest (rolled on the server) or manual entry. Then the background bonus (+2/+1 or +1/+1/+1), and an ASI or a feat at every level where your class gets one.
+- **Starting level 1–20.** Hit points are fixed or rolled.
+- **Story & looks:** personality, ideals, bonds, flaws, mannerisms, voice, fears, goals, quirks, appearance, a trinket, the backstory and a portrait description.
+- **Quick character with AI:** one sentence becomes a complete, rules-valid character that you can then edit. "Fill in what's missing" keeps your choices and completes the rest.
+- **Validation:** every choice is checked on the server. A draft can be saved, and the sheet lists what is still missing. `apps/server/test` builds every class × species × level × background combination (3780 builds) and checks each one is valid.
 
 ## AI calls and costs
 

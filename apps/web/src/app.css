@@ -60,7 +60,7 @@ code, .mono { font-family: var(--font-mono); font-size: 0.85em; }
 }
 .panel + .panel { margin-top: 1.2rem; }
 
-label { display: block; font-size: 0.92rem; color: var(--ink-dim); margin: 0.8rem 0 0.25rem; }
+label, .label { display: block; font-size: 0.92rem; color: var(--ink-dim); margin: 0.8rem 0 0.25rem; }
 input, select, textarea {
   width: 100%;
   background: #120d0a;

@@ -9,11 +9,13 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx --env-file=../../.env src/db/migrate-cli.ts",
-    "seed:srd": "tsx --env-file=../../.env src/scripts/seed-srd.ts"
+    "seed:srd": "tsx --env-file=../../.env src/scripts/seed-srd.ts",
+    "test": "vitest run"
   },
   "dependencies": {
     "@cozytavern/rules": "workspace:*",
     "@cozytavern/srd": "workspace:*",
+    "@fastify/compress": "^9.4.2",
     "@fastify/cookie": "^11.1.5",
     "@fastify/static": "^11.0.0",
     "cli-progress": "^3.12.0",
@@ -29,6 +31,7 @@
     "@types/pg": "^8.23.1",
     "drizzle-kit": "^0.31.11",
     "tsx": "^4.23.16",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
   }
 }

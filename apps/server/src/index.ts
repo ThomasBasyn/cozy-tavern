@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import Fastify from "fastify";
 import fastifyStatic from "@fastify/static";
 import fastifyCookie from "@fastify/cookie";
+import fastifyCompress from "@fastify/compress";
 import { env } from "./env.js";
 import { runMigrations } from "./db/migrate.js";
 import { pool } from "./db/client.js";
@@ -12,6 +13,7 @@ import { healthRoutes } from "./routes/health.js";
 import { authRoutes } from "./routes/auth.js";
 import { settingsRoutes } from "./routes/settings.js";
 import { aiTestRoutes } from "./routes/ai-test.js";
+import { characterRoutes } from "./routes/characters.js";
 import { ensureModelDefaults, AiError } from "./ai/openrouter.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -32,11 +34,13 @@ async function main(): Promise<void> {
   await ensureModelDefaults();
   app.log.info("Migrations up to date.");
 
+  await app.register(fastifyCompress, { global: true, threshold: 2048 });
   await app.register(fastifyCookie);
   await app.register(healthRoutes);
   await app.register(authRoutes);
   await app.register(settingsRoutes);
   await app.register(aiTestRoutes);
+  await app.register(characterRoutes);
 
   app.setErrorHandler((err, req, reply) => {
     if (err instanceof AiError) return reply.code(err.status).send({ error: err.message, code: err.code });

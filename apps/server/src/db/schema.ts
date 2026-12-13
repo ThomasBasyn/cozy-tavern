@@ -144,6 +144,10 @@ export const characters = pgTable("characters", {
   appearance: text("appearance"),
   backstory: text("backstory"),
   portraitAssetId: uuid("portrait_asset_id"),
+  /** Every choice from the character creator (see apps/server/src/game/character.ts). */
+  build: jsonb("build").$type<Record<string, unknown>>(),
+  complete: boolean("complete").notNull().default(false),
+  summary: text("summary").notNull().default(""),
   ...timestamps,
 });
 
