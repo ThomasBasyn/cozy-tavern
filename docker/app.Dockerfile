@@ -7,12 +7,14 @@ RUN corepack enable
 # Install dependencies first (cached as long as package.json/lockfile don't change)
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json ./
 COPY apps/server/package.json apps/server/
+COPY apps/web/package.json apps/web/
 COPY packages/rules/package.json packages/rules/
 COPY packages/srd/package.json packages/srd/
 RUN pnpm install --frozen-lockfile
-# Source + build (packages first, pnpm -r follows the dependency order)
+# Source + build (packages, server, and the SvelteKit SPA in apps/web/build)
 COPY packages packages
 COPY apps/server apps/server
+COPY apps/web apps/web
 RUN pnpm -r build \
  && pnpm install --frozen-lockfile --prod
 

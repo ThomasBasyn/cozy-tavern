@@ -10,6 +10,7 @@ const schema = z.object({
   SESSION_SECRET: z.string().min(32, "use openssl rand -hex 32"),
   ENCRYPTION_KEY: hex32,
   OPENROUTER_API_KEY: z.string().optional().default(""),
+  OPENROUTER_BASE_URL: z.string().url().default("https://openrouter.ai/api/v1"),
   DATA_DIR: z.string().default("./data"),
 });
 

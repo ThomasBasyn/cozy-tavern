@@ -14,6 +14,7 @@
   "dependencies": {
     "@cozytavern/rules": "workspace:*",
     "@cozytavern/srd": "workspace:*",
+    "@fastify/cookie": "^11.1.5",
     "@fastify/static": "^11.0.0",
     "cli-progress": "^3.12.0",
     "drizzle-orm": "^0.45.4",

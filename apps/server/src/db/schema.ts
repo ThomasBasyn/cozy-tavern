@@ -198,7 +198,7 @@ export const assets = pgTable("assets", {
   refAssetIds: jsonb("ref_asset_ids").$type<string[]>().notNull().default([]),
   width: integer("width"),
   height: integer("height"),
-  costUsd: numeric("cost_usd", { precision: 12, scale: 6 }).notNull().default("0"),
+  costUsd: numeric("cost_usd", { precision: 16, scale: 10 }).notNull().default("0"),
   ...timestamps,
 }, (t) => [index("assets_sha256").on(t.sha256)]);
 
@@ -425,7 +425,7 @@ export const aiCalls = pgTable("ai_calls", {
   generationId: text("generation_id"),
   promptTokens: integer("prompt_tokens").notNull().default(0),
   completionTokens: integer("completion_tokens").notNull().default(0),
-  costUsd: numeric("cost_usd", { precision: 12, scale: 6 }).notNull().default("0"),
+  costUsd: numeric("cost_usd", { precision: 16, scale: 10 }).notNull().default("0"),
   latencyMs: integer("latency_ms"),
   status: text("status").$type<"ok" | "error" | "fallback">().notNull(),
   error: text("error"),

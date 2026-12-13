@@ -3,7 +3,7 @@
 A self-hosted AI Dungeon Master for solo and small-party D&D 5e (SRD 5.2).
 Runs as a Docker Compose stack on a home server and is reached over Tailscale.
 
-> Status: **Phase 1b**. The skeleton, database schema, health check, rules engine and SRD 5.2 data are in place. There is no gameplay yet.
+> Status: **Phase 1c**. Login, Settings (encrypted OpenRouter key, model per task with live prices, budget cap) and the OpenRouter client (streaming, retries, fallback, cost log) are in place. There is no gameplay yet.
 
 ## Core ideas
 
@@ -45,6 +45,14 @@ curl http://127.0.0.1:3320/api/health
 docker compose exec app node dist/scripts/seed-srd.js
 ```
 
+### First login
+
+Open the app. On the first visit you create the owner account. Then go to **Settings**:
+
+1. Paste your OpenRouter key. It is checked against OpenRouter and stored encrypted with `ENCRYPTION_KEY`.
+2. Check the models for each task. Prices come live from OpenRouter, and an unknown model id shows a warning.
+3. Click **Run test**. You should see narration streaming in, followed by the model, the tokens used and the cost.
+
 ### HTTPS over Tailscale
 
 ```bash
@@ -61,7 +69,8 @@ pnpm install
 docker compose up -d db                       # only the database
 # In .env use: DATABASE_URL=postgres://cozytavern:<pw>@localhost:5432/cozytavern
 # and temporarily add  ports: ["127.0.0.1:5432:5432"]  under the db service
-pnpm dev            # builds packages/*, then starts the server with hot reload
+pnpm dev            # builds packages/*, then starts the server with hot reload (port 3320)
+pnpm --filter @cozytavern/web dev   # UI with hot reload on :5173, proxies /api to :3320
 pnpm test           # rules engine unit tests (Vitest)
 pnpm seed:srd       # seed SRD monsters into your local database
 ```
@@ -75,7 +84,9 @@ pnpm seed:srd       # seed SRD monsters into your local database
 ## Project layout
 
 ```
+apps/web/           SvelteKit SPA (served by the Fastify server from apps/web/build)
 apps/server/        Fastify API, Drizzle schema + migrations
+  src/ai/           OpenRouter client, model defaults, catalog, budget
   src/db/           schema.ts, client, migrator
   src/routes/       HTTP routes
   src/scripts/      seed-srd (and later: backup, import/export)
@@ -86,6 +97,16 @@ packages/srd/       SRD 5.2 JSON data + loader
 docker/             Dockerfile(s)
 data/               generated assets (gitignored)
 ```
+
+## AI calls and costs
+
+Every AI call goes through `apps/server/src/ai/openrouter.ts`:
+
+- The model for each task comes from the `model_configs` table, which you edit in Settings.
+- Errors 408, 429 and 5xx, and network errors, are retried up to 3 times with exponential backoff. The client respects `Retry-After`.
+- If the primary model keeps failing, the fallback model takes over. Streaming responses only fall back before the first token, so you never see duplicate text.
+- Every attempt is logged in `ai_calls` with its tokens and the real cost (`usage.cost` from OpenRouter).
+- When the monthly cap is reached, AI calls stop. Settings shows a warning once usage passes the warn percentage.
 
 ## Rules engine
 

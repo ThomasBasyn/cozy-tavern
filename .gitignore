@@ -1,5 +1,7 @@
 node_modules/
 dist/
+build/
+.svelte-kit/
 .env
 # Only the root data folder (generated assets), NOT packages/srd/data
 /data/

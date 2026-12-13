@@ -1,0 +1,112 @@
+@import "@fontsource/cinzel/600.css";
+@import "@fontsource/cinzel/700.css";
+@import "@fontsource/eb-garamond/400.css";
+@import "@fontsource/eb-garamond/400-italic.css";
+@import "@fontsource/eb-garamond/600.css";
+
+:root {
+  --bg: #16110d;
+  --bg-2: #1e1712;
+  --panel: #241b14;
+  --panel-2: #2c2119;
+  --line: #4a3a28;
+  --gold: #d8b46a;
+  --gold-2: #b08d4a;
+  --gold-dim: #8a6e3a;
+  --ink: #eadfc8;
+  --ink-dim: #b9a98d;
+  --ink-faint: #8a7c66;
+  --red: #c4553f;
+  --green: #7fa86b;
+  --amber: #d99a3a;
+  --radius: 10px;
+  --font-display: "Cinzel", Georgia, serif;
+  --font-body: "EB Garamond", Georgia, serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  min-height: 100vh;
+  background:
+    radial-gradient(ellipse at top, #2a1d12 0%, transparent 60%),
+    radial-gradient(ellipse at bottom, #120d09 0%, transparent 70%),
+    var(--bg);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 18px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3 { font-family: var(--font-display); color: var(--gold); letter-spacing: 0.03em; font-weight: 600; margin: 0 0 0.6em; }
+h1 { font-size: 1.9rem; }
+h2 { font-size: 1.3rem; }
+h3 { font-size: 1.05rem; }
+a { color: var(--gold); }
+p { margin: 0 0 0.8em; }
+small, .muted { color: var(--ink-dim); }
+.faint { color: var(--ink-faint); }
+code, .mono { font-family: var(--font-mono); font-size: 0.85em; }
+
+.panel {
+  background: linear-gradient(180deg, var(--panel) 0%, var(--bg-2) 100%);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 1.25rem 1.4rem;
+  box-shadow: 0 10px 30px #0006, inset 0 1px 0 #ffffff08;
+}
+.panel + .panel { margin-top: 1.2rem; }
+
+label { display: block; font-size: 0.92rem; color: var(--ink-dim); margin: 0.8rem 0 0.25rem; }
+input, select, textarea {
+  width: 100%;
+  background: #120d0a;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.55rem 0.7rem;
+  font: inherit;
+  font-size: 16px; /* no zoom on iPhone */
+}
+input:focus, select:focus, textarea:focus { outline: none; border-color: var(--gold-2); box-shadow: 0 0 0 3px #d8b46a22; }
+textarea { resize: vertical; min-height: 4.5rem; }
+
+button, .btn {
+  display: inline-flex; align-items: center; gap: 0.4rem;
+  font-family: var(--font-display); font-weight: 600; letter-spacing: 0.04em; font-size: 0.85rem;
+  color: #1b130c;
+  background: linear-gradient(180deg, #e6c47c, #b58c45);
+  border: 1px solid #f0d49a55;
+  border-radius: 8px;
+  padding: 0.55rem 1rem;
+  cursor: pointer;
+  text-decoration: none;
+}
+button:hover { filter: brightness(1.08); }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+button.ghost { background: transparent; color: var(--gold); border-color: var(--line); }
+button.danger { background: transparent; color: var(--red); border-color: #c4553f66; }
+
+.row { display: flex; gap: 0.8rem; align-items: center; flex-wrap: wrap; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 1rem; }
+@media (max-width: 640px) { .grid2 { grid-template-columns: 1fr; } }
+
+.msg { padding: 0.6rem 0.8rem; border-radius: 8px; margin: 0.8rem 0 0; font-size: 0.95rem; }
+.msg.error { background: #c4553f1f; border: 1px solid #c4553f66; color: #f0b3a6; }
+.msg.ok { background: #7fa86b1f; border: 1px solid #7fa86b66; color: #c8e0bb; }
+.msg.warn { background: #d99a3a1f; border: 1px solid #d99a3a66; color: #f1cf98; }
+
+table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+th, td { text-align: left; padding: 0.35rem 0.5rem; border-bottom: 1px solid #4a3a2866; vertical-align: top; }
+th { font-family: var(--font-display); font-weight: 600; color: var(--gold-2); font-size: 0.75rem; letter-spacing: 0.06em; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+
+.bar { height: 10px; background: #120d0a; border: 1px solid var(--line); border-radius: 99px; overflow: hidden; }
+.bar > div { height: 100%; background: linear-gradient(90deg, var(--gold-dim), var(--gold)); transition: width 0.4s; }
+.bar.warn > div { background: linear-gradient(90deg, #a86a1e, var(--amber)); }
+.bar.blocked > div { background: linear-gradient(90deg, #8e3527, var(--red)); }
+
+.divider { text-align: center; color: var(--gold-dim); margin: 1rem 0; letter-spacing: 0.5em; }
