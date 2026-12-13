@@ -89,6 +89,7 @@
     const m = catalog.find((x) => x.id === id);
     if (!m) return "⚠ not found in OpenRouter's model list";
     if (m.imagePrice) return `${usd(m.imagePrice)} / image`;
+    if (m.outputModalities.includes("image")) return "image model (see OpenRouter for pricing)";
     if (m.promptPerM === null) return "price unknown";
     if (m.promptPerM === 0 && m.completionPerM === 0) return "free";
     return `$${m.promptPerM} in / $${m.completionPerM} out per 1M tokens`;
