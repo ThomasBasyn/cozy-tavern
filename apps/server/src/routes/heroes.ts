@@ -98,6 +98,8 @@ export async function heroRoutes(app: FastifyInstance): Promise<void> {
         classLabel: `${o.species.find((s) => s.index === b.species)?.name ?? ""} ${o.classes.find((c) => c.index === b.className)?.name ?? ""}`.trim(),
         epithet: b.background === "custom" ? (b.customBackground?.name ?? "") : (o.backgrounds.find((x) => x.index === b.background)?.name ?? ""),
         archived: r.archived,
+        inCampaign: !!(r.state as unknown as HeroState).campaignId,
+        dead: !!(r.state as unknown as HeroState).dead,
       };
     });
   });
@@ -146,7 +148,7 @@ export async function heroRoutes(app: FastifyInstance): Promise<void> {
     const row = await own(req.params.id, req.user!.id, "hero");
     if (!row) return reply.code(404).send({ error: "Hero not found" });
     const used = await db.select({ id: campaignCharacters.id }).from(campaignCharacters).where(eq(campaignCharacters.characterId, row.id)).limit(1);
-    if (used.length) return reply.code(409).send({ error: "This hero is part of a campaign. Remove them from the campaign first." });
+    if (used.length) return reply.code(409).send({ error: "This hero is part of a campaign. Delete that campaign first (the hero keeps their progress)." });
     await db.delete(characters).where(eq(characters.id, row.id));
     return { ok: true };
   });

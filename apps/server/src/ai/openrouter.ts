@@ -93,14 +93,14 @@ export async function getTaskConfig(task: string) {
   const d = TASK_DEFAULTS.find((t) => t.task === task);
   if (!d) throw new AiError(`Unknown AI task "${task}"`, 500, "unknown_task");
   return { task, primaryModel: d.primaryModel, fallbackModel: d.fallbackModel, temperature: d.temperature,
-           maxTokens: d.maxTokens, providerPrefs: d.providerPrefs ?? null };
+           maxTokens: d.maxTokens, providerPrefs: d.providerPrefs ?? null, reasoning: d.reasoning ?? null };
 }
 
 /** Insert missing default model configs (never overwrites your choices). */
 export async function ensureModelDefaults(): Promise<void> {
   await db.insert(modelConfigs).values(TASK_DEFAULTS.map((d) => ({
     task: d.task, primaryModel: d.primaryModel, fallbackModel: d.fallbackModel,
-    temperature: d.temperature, maxTokens: d.maxTokens, providerPrefs: d.providerPrefs ?? null,
+    temperature: d.temperature, maxTokens: d.maxTokens, providerPrefs: d.providerPrefs ?? null, reasoning: d.reasoning ?? null,
   }))).onConflictDoNothing();
 }
 
@@ -159,6 +159,18 @@ async function postCompletion(body: Record<string, unknown>, apiKey: string, sig
   return res;
 }
 
+async function postWithReasoningFallback(body: (withReasoning: boolean) => Record<string, unknown>, apiKey: string, signal?: AbortSignal): Promise<Response> {
+  const first = body(true);
+  try {
+    return await postCompletion(first, apiKey, signal);
+  } catch (err) {
+    if (first.reasoning && err instanceof HttpError && err.status === 400 && /reason|effort|thinking/i.test(err.message)) {
+      return postCompletion(body(false), apiKey, signal);
+    }
+    throw err;
+  }
+}
+
 /* ------------------------------------------------------------- core loop */
 
 type Runner = (model: string) => Promise<Omit<ChatResult, "usedFallback" | "budgetWarning" | "latencyMs"> & { generationId?: string }>;
@@ -209,7 +221,7 @@ async function runWithRetries(opts: ChatOptions, runner: Runner, canRetry: () =>
   throw new AiError(`AI call failed after retries and fallback: ${msg}`, 503, "ai_unavailable");
 }
 
-function buildBody(opts: ChatOptions, cfg: Awaited<ReturnType<typeof getTaskConfig>>, model: string, stream: boolean) {
+function buildBody(opts: ChatOptions, cfg: Awaited<ReturnType<typeof getTaskConfig>>, model: string, stream: boolean, withReasoning = true) {
   const body: Record<string, unknown> = {
     model,
     messages: opts.messages,
@@ -223,6 +235,9 @@ function buildBody(opts: ChatOptions, cfg: Awaited<ReturnType<typeof getTaskConf
   if (opts.tools?.length) body.tools = opts.tools;
   if (opts.json) body.response_format = { type: "json_object" };
   if (cfg.providerPrefs && Object.keys(cfg.providerPrefs).length) body.provider = cfg.providerPrefs;
+  // "off" -> effort none (reasoning disabled); some models require reasoning and reject that,
+  // in which case the request is retried once without the reasoning field.
+  if (withReasoning && cfg.reasoning) body.reasoning = { effort: cfg.reasoning === "off" ? "none" : cfg.reasoning, exclude: true };
   return body;
 }
 
@@ -233,7 +248,7 @@ export async function chat(opts: ChatOptions): Promise<ChatResult> {
   const apiKey = await getApiKey();
   const cfg = await getTaskConfig(opts.task);
   return runWithRetries(opts, async (model) => {
-    const res = await postCompletion(buildBody(opts, cfg, model, false), apiKey, opts.signal);
+    const res = await postWithReasoningFallback((r) => buildBody(opts, cfg, model, false, r), apiKey, opts.signal);
     const j = (await res.json()) as any;
     if (j.error) throw new HttpError(Number(j.error.code) || 502, j.error.message ?? "Provider error");
     const choice = j.choices?.[0];
@@ -261,7 +276,7 @@ export async function chatStream(opts: ChatOptions, onDelta: (text: string) => v
   let emitted = false;
 
   return runWithRetries(opts, async (model) => {
-    const res = await postCompletion(buildBody(opts, cfg, model, true), apiKey, opts.signal);
+    const res = await postWithReasoningFallback((r) => buildBody(opts, cfg, model, true, r), apiKey, opts.signal);
     if (!res.body) throw new HttpError(502, "Empty stream");
     const reader = res.body.getReader();
     const decoder = new TextDecoder();

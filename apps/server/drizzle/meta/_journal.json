@@ -36,6 +36,13 @@
       "when": 1797185485603,
       "tag": "0004_heroes",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797186848215,
+      "tag": "0005_campaign_play",
+      "breakpoints": true
     }
   ]
 }

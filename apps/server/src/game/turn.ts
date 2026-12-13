@@ -1,0 +1,631 @@
+/**
+ * One turn of play: player input -> DM (LLM + tools) -> persisted state.
+ *
+ * Truth lives in the database and the rules engine, never in the model:
+ *  - rolls happen in dm-tools.ts with real dice,
+ *  - places are canon once generated (world.ts) and only change through world_events,
+ *  - the hero's HP, slots, items and coins are updated by code.
+ * The model gets a compact context every turn: canon block + hero + quests + facts +
+ * rolling summary + the last few turns. It never sees the whole history.
+ */
+import { and, asc, desc, eq, gt, ilike, sql } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
+import { db } from "../db/client.js";
+import {
+  campaigns, campaignCharacters, characters, dmPersonas, facts, gameSessions, houseRules, journalEntries, locationConnections,
+  npcMemories, npcs, questUpdates, quests, rolls, steeringNotes, turns,
+} from "../db/schema.js";
+import { chat, chatStream, AiError, type ChatMessage, type ToolCall } from "../ai/openrouter.js";
+import { buildSchema, type Build } from "./character.js";
+import { deriveHeroSheet, type HeroState, type InvItem } from "./hero.js";
+import { DM_TOOLS, finishSchema, foesLine, runTool, srdItemIndex, type FinishPayload, type Foe, type RollEvent, type ToolContext } from "./dm-tools.js";
+import { canonText, createLocation, findLocationByName, generateLocation, linkPlaces, locationCanon, parseJsonLoose, recordWorldEvent } from "./world.js";
+
+export type Emit = (event: string, data: unknown) => void;
+
+const MAX_TOOL_ROUNDS = 7;
+const HISTORY_TURNS = 14;
+const SUMMARY_EVERY = 10;
+
+/* ------------------------------------------------------------- locking */
+
+const busy = new Set<string>();
+export const isBusy = (campaignId: string) => busy.has(campaignId);
+
+/* ------------------------------------------------------------- loading */
+
+export async function loadPlay(campaignId: string) {
+  const [c] = await db.select().from(campaigns).where(eq(campaigns.id, campaignId));
+  if (!c) return null;
+  const [link] = await db.select().from(campaignCharacters).where(eq(campaignCharacters.campaignId, campaignId)).limit(1);
+  const [hero] = link ? await db.select().from(characters).where(eq(characters.id, link.characterId)) : [];
+  if (!hero) return null;
+  const build = buildSchema.parse(hero.build);
+  const state = hero.state as unknown as HeroState;
+  return { campaign: c, link: link!, hero, build, state };
+}
+
+async function currentSession(campaignId: string, number: number) {
+  const [s] = await db.select().from(gameSessions).where(and(eq(gameSessions.campaignId, campaignId), eq(gameSessions.number, number)));
+  if (s) return s;
+  const [created] = await db.insert(gameSessions).values({ campaignId, number }).onConflictDoNothing().returning();
+  return created ?? (await db.select().from(gameSessions).where(and(eq(gameSessions.campaignId, campaignId), eq(gameSessions.number, number))))[0]!;
+}
+
+/* ------------------------------------------------------------- prompts */
+
+const DM_RULES = `You are the Dungeon Master of a solo Dungeons & Dragons 5e game (SRD 5.2 rules) for ONE player and their hero.
+
+HOW YOU RUN THE GAME
+- Fair but strict: actions have real consequences, enemies fight smart, the world doesn't bend to the player. Never cruel without cause, never a pushover.
+- Never decide the outcome of an uncertain action yourself. When success is uncertain AND failure matters, call a tool (roll_check, roll_save, hero_attack, ...). Narrate exactly what the tool result says. Trivial actions just succeed; impossible ones just fail.
+- Only the player decides what the hero says, thinks and does. Don't put words in their mouth or take big actions for them.
+- Write in English, second person ("you"), present tense. Usually 60-200 words. Vivid, concrete, sensory, not purple. End at a moment where the player can act; don't list options unless they seem stuck.
+- NPCs have their own goals, act on their personality and remember what happened. Give them distinct voices in dialogue.
+- Keep secrets secret until discovered.
+
+CANON (very important)
+- The LOCATION block is canon. Never contradict it: same layout, same people, same objects. Things only change when the story changes them, and then you must log it in finish_turn.world_events with a reason.
+- Before the hero moves to ANOTHER place, call enter_location (exit_label for a known exit, or new_place for somewhere new) and describe what it returns.
+- Already-visited places keep their description: returning to a place shows it as it was, plus logged changes. To go back somewhere, use the exit that leads there (see "-> place" in the exits), or new_place with that place's exact name.
+
+COMBAT AND RESOURCES
+- Fights: lookup_monster for SRD creatures, add_foes so HP is tracked, then hero_attack / enemy_attack / damage_foe. Enemies use their real stat blocks. Call end_fight when it's over.
+- HP, spell slots, coins and items are tracked in code: use the tools (cast_spell, heal_hero, rest, finish_turn items/coins). Don't let the hero use what they don't have.
+- At 0 HP the hero is dying: call death_save at the start of each of their turns until stable, healed or dead. Death is possible.
+
+EVERY TURN
+- Use tools as needed, write your narration, then call finish_turn exactly once as the very last step, with a one-sentence summary and every change (new NPCs, NPC attitude/memories, quests, important facts, items, coins in copper, XP).`;
+
+const RATING: Record<string, string> = {
+  cozy: "CONTENT: cozy. No gore, no cruelty, no sexual content; danger and sadness are fine but gentle.",
+  standard: "CONTENT: standard fantasy adventure (like a PG-13 film). Violence without lingering gore; no sexual content.",
+  mature: "CONTENT: mature. Dark themes and graphic violence are allowed when the story calls for it; sexual content stays off-screen.",
+};
+
+function heroBlock(build: Build, state: HeroState, sheet: ReturnType<typeof deriveHeroSheet>): string {
+  const equipped = state.inventory.filter((i) => i.slot).map((i) => i.name);
+  const bag = state.inventory.filter((i) => !i.slot).map((i) => (i.qty > 1 ? `${i.name} x${i.qty}` : i.name));
+  const slots = sheet.spellcasting ? Object.entries(sheet.spellcasting.slots).map(([l, n]) => `L${l} ${n - (state.slotsUsed?.[l] ?? 0)}/${n}`).join(", ") : "";
+  const coins = state.coinsCp;
+  return [
+    `HERO: ${build.name || "The hero"} (${sheet.summary}). Pronouns: ${build.pronouns || "unspecified"}.`,
+    `HP ${state.hp}/${sheet.hp.max}${state.tempHp ? ` +${state.tempHp} temp` : ""}${state.dead ? " DEAD" : state.hp === 0 ? (state.stable ? " (0 HP, stable)" : ` (0 HP, DYING: ${state.deathSaves?.successes ?? 0} successes / ${state.deathSaves?.failures ?? 0} failures)`) : ""} · AC ${sheet.ac.value} · Speed ${sheet.speed} ft · Init ${sheet.initiative >= 0 ? "+" : ""}${sheet.initiative} · Passive Perception ${sheet.passivePerception} · Hit dice ${sheet.hitDice.count - (state.hitDiceUsed ?? 0)}/${sheet.hitDice.count} d${sheet.hitDice.die}${state.exhaustion ? ` · Exhaustion ${state.exhaustion}` : ""}${state.conditions?.length ? ` · Conditions: ${state.conditions.join(", ")}` : ""}`,
+    `Abilities: ${Object.entries(sheet.mods).map(([k, v]) => `${k.toUpperCase()} ${sheet.scores[k as keyof typeof sheet.scores]} (${v >= 0 ? "+" : ""}${v})`).join(", ")}. Saves proficient: ${sheet.saves.filter((s) => s.proficient).map((s) => s.ability.toUpperCase()).join(", ") || "none"}.`,
+    `Skills: ${sheet.skills.filter((s) => s.proficient).map((s) => `${s.name} ${s.mod >= 0 ? "+" : ""}${s.mod}${s.expertise ? " (expertise)" : ""}`).join(", ") || "none"}.`,
+    `Attacks: ${sheet.attacks.map((a) => `${a.name} ${a.toHit >= 0 ? "+" : ""}${a.toHit} (${a.damage} ${a.type})`).join("; ")}.`,
+    sheet.spellcasting ? `Spellcasting: save DC ${sheet.spellcasting.saveDc}, attack +${sheet.spellcasting.attack}. Slots: ${slots || "none"}. Cantrips: ${sheet.spellcasting.cantrips.join(", ") || "none"}. Prepared: ${sheet.spellcasting.prepared.join(", ") || "none"}.` : "",
+    `Key features: ${sheet.features.map((f) => f.name).slice(0, 18).join(", ")}.`,
+    `Equipped: ${equipped.join(", ") || "nothing"}. Pack: ${bag.join(", ") || "empty"}. Coins: ${Math.floor(coins / 100)} gp ${Math.floor((coins % 100) / 10)} sp ${coins % 10} cp.`,
+    build.backstory ? `Backstory (short): ${build.backstory.slice(0, 500)}` : "",
+    `XP: ${state.xp ?? 0}.`,
+  ].filter(Boolean).join("\n");
+}
+
+async function buildContext(play: NonNullable<Awaited<ReturnType<typeof loadPlay>>>, locationId: string | null, foes: Foe[]) {
+  const { campaign: c, build, state } = play;
+  const sheet = deriveHeroSheet(build, state);
+  const [persona] = c.dmPersonaId ? await db.select().from(dmPersonas).where(eq(dmPersonas.id, c.dmPersonaId)) : [];
+  const rules = await db.select().from(houseRules).where(and(eq(houseRules.campaignId, c.id), eq(houseRules.active, true))).orderBy(asc(houseRules.sortOrder));
+  const steer = await db.select().from(steeringNotes).where(and(eq(steeringNotes.campaignId, c.id), eq(steeringNotes.active, true))).orderBy(asc(steeringNotes.createdAt));
+  const qs = await db.select().from(quests).where(and(eq(quests.campaignId, c.id), eq(quests.status, "active")));
+  const fs = await db.select().from(facts).where(and(eq(facts.campaignId, c.id), eq(facts.resolved, false))).orderBy(desc(facts.createdAt)).limit(25);
+  const canon = locationId ? await locationCanon(locationId) : null;
+
+  let npcBlock = "";
+  if (canon?.npcs.length) {
+    const lines: string[] = [];
+    for (const n of canon.npcs) {
+      const mem = await db.select().from(npcMemories).where(eq(npcMemories.npcId, n.id)).orderBy(desc(npcMemories.createdAt)).limit(5);
+      if (mem.length) lines.push(`${n.name} remembers: ${mem.reverse().map((m) => m.text).join("; ")}`);
+    }
+    npcBlock = lines.join("\n");
+  }
+  const companions = await db.select().from(npcs).where(and(eq(npcs.campaignId, c.id), eq(npcs.isCompanion, true), eq(npcs.alive, true)));
+
+  const system = [
+    DM_RULES,
+    persona ? `YOUR STYLE (${persona.name}): ${persona.stylePrompt}` : "",
+    RATING[c.contentRating] ?? RATING.standard,
+    c.tone ? `TONE: ${c.tone}` : "",
+    c.xpMode === "milestone" ? "PROGRESSION: milestone. Give xp 0; the player levels up at story milestones." : "PROGRESSION: XP. Award SRD XP for defeated foes and solved challenges via finish_turn.xp.",
+    rules.length ? `HOUSE RULES (always follow):\n${rules.map((r) => `- ${r.text}`).join("\n")}` : "",
+    steer.length ? `THE PLAYER'S WISHES FOR THE STORY (steer gently, don't break immersion):\n${steer.map((s) => `- ${s.text}`).join("\n")}` : "",
+  ].filter(Boolean).join("\n\n");
+
+  const minute = c.inGameTime.minute;
+  const state2 = [
+    `WORLD NOTES (canon):\n${c.worldNotes || c.settingPrompt}`,
+    `IN-GAME TIME: day ${c.inGameTime.day}, ${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}. Session ${c.currentSessionNo}.`,
+    c.rollingSummary ? `STORY SO FAR:\n${c.rollingSummary}` : "",
+    canon ? canonText(canon) : "LOCATION: none yet. Call enter_location with new_place to establish where the hero is.",
+    npcBlock,
+    companions.length ? `COMPANIONS travelling with the hero: ${companions.map((n) => `${n.name} (${n.personality})`).join("; ")}` : "",
+    foes.some((f) => !f.down) ? `ACTIVE FIGHT, tracked foes: ${foesLine({ foes })}` : "",
+    heroBlock(build, state, sheet),
+    qs.length ? `ACTIVE QUESTS: ${qs.map((q) => `${q.isCurrentObjective ? "[CURRENT] " : ""}${q.title}${q.description ? ` - ${q.description}` : ""}`).join(" | ")}` : "ACTIVE QUESTS: none yet.",
+    fs.length ? `OPEN THREADS / FACTS:\n${fs.reverse().map((f) => `- (${f.kind}) ${f.text}`).join("\n")}` : "",
+  ].filter(Boolean).join("\n\n");
+
+  return { system, state: state2, sheet, canon };
+}
+
+async function recentHistory(campaignId: string): Promise<ChatMessage[]> {
+  const rows = await db.select().from(turns).where(eq(turns.campaignId, campaignId)).orderBy(desc(turns.createdAt)).limit(HISTORY_TURNS);
+  return rows.reverse().filter((t) => t.kind === "player" || t.kind === "dm").map((t) => ({
+    role: t.kind === "player" ? "user" as const : "assistant" as const,
+    content: t.content,
+  }));
+}
+
+/* ------------------------------------------------------- world genesis */
+
+const GENESIS = `You create the world bible for a new solo D&D 5e (SRD 5.2) campaign. Return ONE JSON object:
+{ "worldNotes": "180-320 words of canon for the DM: the region and its name, 2-3 settlements or landmarks, 2 factions with goals, a looming threat, the themes, and 2-3 secrets the hero might uncover. Concrete names. No player actions.",
+  "start": { "name": "starting location name", "kind": "town|tavern|road|forest|...", "hint": "what this place is and why the hero is here, 1-3 sentences" },
+  "hook": "one or two sentences: the situation the hero finds themselves in at the very start",
+  "firstQuest": { "title": "short quest title", "description": "one sentence" } }
+Fit the hero into the world naturally. JSON only.`;
+
+async function genesis(play: NonNullable<Awaited<ReturnType<typeof loadPlay>>>, emit: Emit) {
+  const { campaign: c, build } = play;
+  emit("status", { text: "Building the world..." });
+  const res = await chat({
+    task: "location", campaignId: c.id, json: true,
+    messages: [
+      { role: "system", content: GENESIS },
+      { role: "user", content: `CAMPAIGN SETTING FROM THE PLAYER:\n${c.settingPrompt}\n\n${c.tone ? `TONE: ${c.tone}\n` : ""}${RATING[c.contentRating]}\n\nHERO: ${build.name}, ${play.hero.summary}. Backstory: ${(build.backstory || "unknown").slice(0, 600)}` },
+    ],
+  });
+  const g = parseJsonLoose(res.content) as { worldNotes?: string; start?: { name?: string; kind?: string; hint?: string }; hook?: string; firstQuest?: { title?: string; description?: string } };
+  const worldNotes = `${g.worldNotes ?? c.settingPrompt}${g.hook ? `\n\nOPENING SITUATION: ${g.hook}` : ""}`;
+  await db.update(campaigns).set({ worldNotes }).where(eq(campaigns.id, c.id));
+  play.campaign.worldNotes = worldNotes;
+
+  emit("status", { text: "Drawing the first place..." });
+  const spec = await generateLocation(c.id, { name: g.start?.name, kind: g.start?.kind, hint: `${g.start?.hint ?? "Where the adventure begins."} ${g.hook ?? ""}` });
+  const locId = await createLocation(c.id, spec, c.currentSessionNo);
+  await db.update(campaigns).set({ currentLocationId: locId }).where(eq(campaigns.id, c.id));
+  play.campaign.currentLocationId = locId;
+  if (g.firstQuest?.title) {
+    await db.insert(quests).values({ campaignId: c.id, title: g.firstQuest.title.slice(0, 120), description: (g.firstQuest.description ?? "").slice(0, 400), isCurrentObjective: true });
+  }
+  emit("location", { id: locId, name: spec.name });
+}
+
+/* ------------------------------------------------------------ the turn */
+
+export interface TurnInput { kind: "start" | "player" | "ooc"; text: string }
+
+export async function playTurn(campaignId: string, userId: string, input: TurnInput, emit: Emit): Promise<void> {
+  if (busy.has(campaignId)) throw new AiError("The DM is still answering the previous turn.", 409, "busy");
+  busy.add(campaignId);
+  try {
+    const play = await loadPlay(campaignId);
+    if (!play) throw new AiError("Campaign or hero not found.", 404, "not_found");
+    const { campaign: c } = play;
+    if (c.status === "finished") throw new AiError("This campaign has ended.", 409, "finished");
+    if (play.state.dead && input.kind !== "ooc") throw new AiError("Your hero has died. The tale is over.", 409, "dead");
+
+    if (input.kind === "ooc") return await oocTurn(play, userId, input.text, emit);
+
+    const session = await currentSession(c.id, c.currentSessionNo);
+    const submittedAt = new Date();
+    if (input.kind === "start") {
+      const [any] = await db.select({ id: turns.id }).from(turns).where(eq(turns.campaignId, c.id)).limit(1);
+      if (any) throw new AiError("This campaign has already started.", 409, "started");
+      if (!c.currentLocationId) await genesis(play, emit);
+    }
+
+    const foes: Foe[] = structuredClone(c.scene?.foes ?? []);
+    let locationId = c.currentLocationId;
+    const ctxData = await buildContext(play, locationId, foes);
+    const history = input.kind === "start" ? [] : await recentHistory(c.id);
+    const playerText = input.kind === "start"
+      ? "[The adventure begins. Set the opening scene from the OPENING SITUATION in the world notes and the canon location. Introduce the hero in that place, give a reason to act, and end at a moment of choice.]"
+      : input.text;
+
+    const messages: ChatMessage[] = [
+      { role: "system", content: ctxData.system },
+      { role: "system", content: ctxData.state },
+      ...history,
+      { role: "user", content: playerText },
+    ];
+
+    const rollEvents: RollEvent[] = [];
+    const locationsEntered: string[] = [];
+    const toolCtx: ToolContext = {
+      foes, build: play.build, sheet: ctxData.sheet, state: play.state, rolls: rollEvents, emit,
+      enterLocation: async (args) => {
+        const from = locationId ? await locationCanon(locationId) : null;
+        // known exit -> existing place?
+        if (args.exit_label && from) {
+          const [conn] = await db.select().from(locationConnections)
+            .where(and(eq(locationConnections.fromLocationId, from.id), ilike(locationConnections.label, args.exit_label)));
+          if (conn?.state && (conn.state as { blocked?: string }).blocked) return `BLOCKED: "${conn.label}" - ${(conn.state as { blocked?: string }).blocked}. The hero can't go this way right now.`;
+          if (conn?.toLocationId) {
+            locationId = conn.toLocationId;
+            const canon = await locationCanon(locationId);
+            locationsEntered.push(locationId);
+            emit("location", { id: locationId, name: canon?.name });
+            return `The hero arrives at a KNOWN place. Describe it exactly as this canon says:\n${canon ? canonText(canon) : ""}`;
+          }
+        }
+        // a place that already exists by name -> go there, never create a duplicate
+        const known = await findLocationByName(c.id, args.new_place?.name);
+        if (known && known.id !== from?.id) {
+          if (from) await linkPlaces(c.id, from.id, known.id, args.exit_label);
+          locationId = known.id;
+          locationsEntered.push(known.id);
+          const canon = await locationCanon(known.id);
+          emit("location", { id: known.id, name: known.name });
+          return `The hero returns to a KNOWN place. Describe it exactly as this canon says:\n${canon ? canonText(canon) : ""}`;
+        }
+        // a brand-new place
+        emit("status", { text: "Discovering a new place..." });
+        const hint = args.new_place?.hint ?? `The place beyond "${args.exit_label}"${from ? ` of ${from.name}` : ""}.`;
+        const spec = await generateLocation(c.id, { name: args.new_place?.name, kind: args.new_place?.kind, hint, cameFrom: from ? `${from.name} via "${args.exit_label ?? "travel"}"` : undefined });
+        const same = await findLocationByName(c.id, spec.name);
+        if (same && same.id !== from?.id) {
+          if (from) await linkPlaces(c.id, from.id, same.id, args.exit_label);
+          locationId = same.id;
+          locationsEntered.push(same.id);
+          const canon = await locationCanon(same.id);
+          emit("location", { id: same.id, name: same.name });
+          return `The hero arrives at a KNOWN place. Describe it exactly as this canon says:\n${canon ? canonText(canon) : ""}`;
+        }
+        const newId = await createLocation(c.id, spec, c.currentSessionNo, from ? { locationId: from.id, exitLabel: args.exit_label } : undefined);
+        locationId = newId;
+        locationsEntered.push(newId);
+        emit("location", { id: newId, name: spec.name });
+        const canon = await locationCanon(newId);
+        return `NEW place, now canon. Describe it from this (don't contradict it later):\n${canon ? canonText(canon) : ""}`;
+      },
+    };
+
+    let narration = "";
+    let finish: FinishPayload | null = null;
+    let lastModel = "";
+    for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+      // after finish_turn was called, no more tools
+      const tools = finish ? undefined : DM_TOOLS;
+      let roundText = "";
+      let started = false;
+      const res = await chatStream({ task: "dm", campaignId: c.id, messages, tools }, (delta) => {
+        if (!started) {
+          if (!delta.trim()) return; // skip leading whitespace of a round
+          started = true;
+          if (narration) emit("text", { text: "\n\n" }); // paragraph break between rounds
+          delta = delta.trimStart();
+        }
+        roundText += delta;
+        emit("text", { text: delta });
+      });
+      lastModel = res.model;
+      if (roundText.trim()) narration += (narration ? "\n\n" : "") + roundText.trim();
+      if (!res.toolCalls.length) break;
+
+      messages.push({ role: "assistant", content: res.content || null, tool_calls: res.toolCalls });
+      for (const call of res.toolCalls) {
+        const result = await execute(call, toolCtx, (f) => { finish = f; });
+        messages.push({ role: "tool", tool_call_id: call.id, content: result });
+      }
+      // finish_turn called and we have narration -> done
+      if (finish && narration.trim()) break;
+      if (finish && !narration.trim()) messages.push({ role: "user", content: "[Now write the narration for this turn. Do not call tools.]" });
+    }
+
+    if (!narration.trim()) {
+      narration = "The moment hangs in the air. (The DM lost the thread - try again or rephrase your action.)";
+      emit("text", { text: narration });
+    }
+    if (!finish) finish = await extractState(c.id, playerText, narration, rollEvents);
+
+    /* ---------------------------------------------- persist everything */
+    const applied = await db.transaction(async (tx) => {
+      let playerTurnId: string | null = null;
+      if (input.kind === "player") {
+        const [pt] = await tx.insert(turns).values({ campaignId: c.id, sessionId: session.id, actorUserId: userId, actorCharacterId: play.link.id, kind: "player", content: input.text, locationId: c.currentLocationId, createdAt: submittedAt }).returning({ id: turns.id });
+        playerTurnId = pt!.id;
+      }
+      const [dt] = await tx.insert(turns).values({
+        campaignId: c.id, sessionId: session.id, kind: "dm", content: narration, mood: finish!.mood, locationId,
+        createdAt: new Date(Math.max(Date.now(), submittedAt.getTime() + 1)),
+        stateDelta: { summary: finish!.summary, model: lastModel, rolls: rollEvents.map((r) => r.id), finish: finish as unknown as Record<string, unknown> },
+      }).returning({ id: turns.id, createdAt: turns.createdAt });
+      if (rollEvents.length) {
+        await tx.insert(rolls).values(rollEvents.map((r) => ({
+          id: r.id, campaignId: c.id, turnId: dt!.id,
+          rollerType: (r.kind === "enemy-attack" || r.kind === "dice" ? "monster" : "pc") as "pc" | "monster",
+          rollerId: r.kind === "enemy-attack" ? null : play.link.id,
+          kind: r.kind, label: r.label.slice(0, 200), formula: r.formula, dice: r.dice, modifier: r.modifier, total: r.total,
+          dc: r.dc ?? null, success: r.success ?? null, advantage: r.advantage ?? "none",
+        })));
+      }
+      return { playerTurnId, dmTurnId: dt!.id, createdAt: dt!.createdAt };
+    });
+
+    const changes = await applyFinish(play, finish, locationId, session.number, applied.dmTurnId);
+    if (changes.lines.length) {
+      await db.update(turns).set({ stateDelta: { summary: finish.summary, model: lastModel, rolls: rollEvents.map((r) => r.id), finish: finish as unknown as Record<string, unknown>, changes: changes.lines } }).where(eq(turns.id, applied.dmTurnId));
+    }
+    const minute = c.inGameTime.minute + (finish.minutes_passed ?? 0);
+    await db.update(campaigns).set({
+      currentLocationId: locationId, lastPlayedAt: new Date(), scene: { foes: foes.some((f) => !f.down) ? foes : [] },
+      inGameTime: { day: c.inGameTime.day + Math.floor(minute / 1440), minute: minute % 1440 },
+    }).where(eq(campaigns.id, c.id));
+    await saveHero(play);
+
+    emit("done", {
+      turnId: applied.dmTurnId, playerTurnId: applied.playerTurnId, mood: finish.mood, locationId, changes,
+      hero: { hp: play.state.hp, tempHp: play.state.tempHp, dead: !!play.state.dead, coinsCp: play.state.coinsCp, xp: play.state.xp ?? 0 },
+    });
+
+    // memory upkeep after the reply is complete (doesn't block the player)
+    maybeSummarize(c.id).catch((e) => console.error("summary failed:", (e as Error).message));
+  } finally {
+    busy.delete(campaignId);
+  }
+}
+
+async function execute(call: ToolCall, ctx: ToolContext, onFinish: (f: FinishPayload) => void): Promise<string> {
+  const name = call.function.name;
+  if (name === "finish_turn") {
+    let raw: unknown = {};
+    try { raw = JSON.parse(call.function.arguments || "{}"); } catch { /* fall through */ }
+    const parsed = finishSchema.safeParse(raw);
+    if (!parsed.success) return `ERROR: ${parsed.error.issues[0]?.path.join(".")} ${parsed.error.issues[0]?.message}. Call finish_turn again with valid arguments.`;
+    onFinish(parsed.data);
+    return "Turn recorded.";
+  }
+  try {
+    return await runTool(name, call.function.arguments, ctx);
+  } catch (err) {
+    if (err instanceof AiError) throw err;
+    return `ERROR: ${(err as Error).message}`;
+  }
+}
+
+/* --------------------------------------------- fallback state extraction */
+
+const EXTRACT = `You read one turn of a D&D game and list what changed. Return ONE JSON object with these keys (use empty arrays / 0 when nothing changed; only include what the narration clearly states):
+{ "mood": "calm|tavern|exploration|tense|combat|dungeon|boss|sad|triumphant|mystery", "summary": "one sentence",
+  "world_events": [{ "target": "location|exit|npc", "name": "...", "change": "...", "reason": "..." }],
+  "new_npcs": [{ "name", "role", "appearance", "personality", "attitude" }],
+  "npc_updates": [{ "name", "attitude_delta", "remembers", "status": "here|left|dead|joined_party|left_party" }],
+  "quest_updates": [{ "title", "status": "active|completed|failed", "note" }],
+  "facts": [{ "kind": "decision|promise|debt|secret|relationship|lore|lead", "text" }],
+  "items_gained": [{ "name", "qty" }], "items_lost": [{ "name", "qty" }], "coins_delta_cp": 0, "xp": 0, "minutes_passed": 0 }`;
+
+async function extractState(campaignId: string, action: string, narration: string, rollEvents: RollEvent[]): Promise<FinishPayload> {
+  try {
+    const res = await chat({
+      task: "state", campaignId, json: true,
+      messages: [
+        { role: "system", content: EXTRACT },
+        { role: "user", content: `PLAYER: ${action}\n\nROLLS: ${rollEvents.map((r) => `${r.label} ${r.total}${r.success === true ? " success" : r.success === false ? " fail" : ""}`).join("; ") || "none"}\n\nDM: ${narration}` },
+      ],
+    });
+    const parsed = finishSchema.safeParse(parseJsonLoose(res.content));
+    if (parsed.success) return parsed.data;
+  } catch (e) {
+    // the narration already reached the player; a failed extraction must not lose the turn
+    console.error("state extraction failed:", (e as Error).message);
+  }
+  return finishSchema.parse({ mood: "exploration", summary: narration.slice(0, 160) });
+}
+
+/* ------------------------------------------------------ apply changes */
+
+export interface AppliedChanges { lines: string[] }
+
+async function findNpc(campaignId: string, name: string) {
+  const [n] = await db.select().from(npcs).where(and(eq(npcs.campaignId, campaignId), ilike(npcs.name, name.trim())));
+  if (n) return n;
+  const first = name.trim().split(/\s+/)[0] ?? "";
+  if (first.length < 3) return undefined;
+  const [m] = await db.select().from(npcs).where(and(eq(npcs.campaignId, campaignId), ilike(npcs.name, `${first}%`)));
+  return m;
+}
+
+async function applyFinish(play: NonNullable<Awaited<ReturnType<typeof loadPlay>>>, f: FinishPayload, locationId: string | null, sessionNo: number, turnId: string): Promise<AppliedChanges> {
+  const c = play.campaign;
+  const lines: string[] = [];
+
+  for (const n of f.new_npcs) {
+    if (await findNpc(c.id, n.name)) continue;
+    await db.insert(npcs).values({
+      campaignId: c.id, name: n.name.slice(0, 80), appearance: n.appearance.slice(0, 600), personality: `${n.role ? n.role + ". " : ""}${n.personality}`.slice(0, 600),
+      attitude: Math.max(-5, Math.min(5, n.attitude ?? 0)), homeLocationId: locationId, currentLocationId: locationId,
+    });
+    lines.push(`Met ${n.name}`);
+  }
+
+  for (const u of f.npc_updates) {
+    const n = await findNpc(c.id, u.name);
+    if (!n) continue;
+    const set: Partial<typeof npcs.$inferInsert> = {};
+    if (u.attitude_delta) set.attitude = Math.max(-5, Math.min(5, n.attitude + u.attitude_delta));
+    if (u.status === "left") set.currentLocationId = null;
+    if (u.status === "here") set.currentLocationId = locationId;
+    if (u.status === "dead") set.alive = false;
+    if (u.status === "joined_party") { set.isCompanion = true; set.currentLocationId = null; lines.push(`${n.name} joined you`); }
+    if (u.status === "left_party") { set.isCompanion = false; set.currentLocationId = locationId; lines.push(`${n.name} left the party`); }
+    if (Object.keys(set).length) await db.update(npcs).set(set).where(eq(npcs.id, n.id));
+    if (u.remembers) await db.insert(npcMemories).values({ npcId: n.id, text: u.remembers.slice(0, 400), turnId });
+    if (u.status === "dead") await recordWorldEvent(c.id, sessionNo, turnId, { target: "npc", id: n.id, change: "died", reason: u.remembers ?? "story" });
+  }
+
+  for (const ev of f.world_events) {
+    if (ev.target === "location" && locationId) {
+      await recordWorldEvent(c.id, sessionNo, turnId, { target: "location", id: locationId, change: ev.change, reason: ev.reason });
+      lines.push(`Changed: ${ev.change}`);
+    } else if (ev.target === "npc" && ev.name) {
+      const n = await findNpc(c.id, ev.name);
+      if (n) await recordWorldEvent(c.id, sessionNo, turnId, { target: "npc", id: n.id, change: ev.change, reason: ev.reason });
+    } else if (ev.target === "exit" && locationId) {
+      const [conn] = await db.select().from(locationConnections).where(and(eq(locationConnections.fromLocationId, locationId), ilike(locationConnections.label, `%${ev.name ?? ""}%`)));
+      if (conn) {
+        const opened = /open|unlock|clear|unblock|repair|discover|reveal|found/i.test(ev.change);
+        const blocked = /block|lock|collaps|seal|bar|cave.?in|destroy/i.test(ev.change) && !opened;
+        const st = { ...(conn.state as Record<string, unknown>), note: ev.change, ...(opened ? { blocked: undefined, discovered: true } : {}), ...(blocked ? { blocked: ev.change } : {}) };
+        await db.update(locationConnections).set({ state: st }).where(eq(locationConnections.id, conn.id));
+        await recordWorldEvent(c.id, sessionNo, turnId, { target: "exit", id: conn.id, change: ev.change, reason: ev.reason });
+      } else if (locationId) {
+        // a new way out that didn't exist yet (secret door found, hole blasted)
+        const blocked = /block|lock|collaps|seal|bar|cave.?in|destroy/i.test(ev.change) && !/open|unlock|clear/i.test(ev.change);
+        await db.insert(locationConnections).values({ campaignId: c.id, fromLocationId: locationId, label: (ev.name ?? ev.change).slice(0, 80), kind: "path", state: { discovered: true, note: ev.change, ...(blocked ? { blocked: ev.change } : {}) } });
+        await recordWorldEvent(c.id, sessionNo, turnId, { target: "location", id: locationId, change: `New way: ${ev.name ?? ev.change}`, reason: ev.reason });
+      }
+    }
+  }
+
+  for (const q of f.quest_updates) {
+    let [row] = await db.select().from(quests).where(and(eq(quests.campaignId, c.id), ilike(quests.title, q.title.trim())));
+    if (!row) {
+      [row] = await db.insert(quests).values({ campaignId: c.id, title: q.title.slice(0, 120), description: q.note.slice(0, 400), status: q.status }).returning();
+      lines.push(`New quest: ${q.title}`);
+    } else if (row.status !== q.status) {
+      await db.update(quests).set({ status: q.status }).where(eq(quests.id, row.id));
+      lines.push(`Quest ${q.status}: ${row.title}`);
+      if (q.status === "completed") await db.insert(journalEntries).values({ campaignId: c.id, sessionNo, kind: "milestone", text: `Completed "${row.title}": ${q.note}` });
+    }
+    if (q.current_objective) {
+      await db.update(quests).set({ isCurrentObjective: false }).where(eq(quests.campaignId, c.id));
+      await db.update(quests).set({ isCurrentObjective: true }).where(eq(quests.id, row!.id));
+    }
+    await db.insert(questUpdates).values({ questId: row!.id, turnId, note: q.note.slice(0, 600), status: q.status });
+  }
+
+  for (const fact of f.facts) {
+    const [dup] = await db.select({ id: facts.id }).from(facts).where(and(eq(facts.campaignId, c.id), ilike(facts.text, fact.text.trim())));
+    if (!dup) await db.insert(facts).values({ campaignId: c.id, kind: fact.kind, text: fact.text.slice(0, 600), turnId });
+  }
+
+  // items, coins, xp -> hero state
+  const s = play.state;
+  for (const it of f.items_gained) {
+    const index = srdItemIndex(it.name);
+    const stack = s.inventory.find((i) => !i.slot && i.name.toLowerCase() === it.name.toLowerCase());
+    if (stack) stack.qty += it.qty;
+    else s.inventory.push({ id: randomUUID(), index, name: it.name.slice(0, 80), qty: it.qty, slot: null } satisfies InvItem);
+    lines.push(`+ ${it.qty > 1 ? `${it.qty}x ` : ""}${it.name}`);
+  }
+  for (const it of f.items_lost) {
+    let left = it.qty;
+    const matches = s.inventory.filter((i) => i.name.toLowerCase() === it.name.toLowerCase() || i.name.toLowerCase().includes(it.name.toLowerCase()))
+      .sort((a, b) => Number(!!a.slot) - Number(!!b.slot));
+    for (const m of matches) {
+      if (left <= 0) break;
+      const take = Math.min(left, m.qty);
+      m.qty -= take; left -= take;
+    }
+    if (matches.length) lines.push(`- ${it.qty > 1 ? `${it.qty}x ` : ""}${it.name}`);
+    s.inventory = s.inventory.filter((i) => i.qty > 0);
+  }
+  if (f.coins_delta_cp) {
+    s.coinsCp = Math.max(0, s.coinsCp + f.coins_delta_cp);
+    lines.push(`${f.coins_delta_cp > 0 ? "+" : "-"}${fmtCoins(Math.abs(f.coins_delta_cp))}`);
+  }
+  if (f.xp && c.xpMode === "xp") { s.xp = (s.xp ?? 0) + f.xp; lines.push(`+${f.xp} XP`); }
+  return { lines };
+}
+
+export function fmtCoins(cp: number): string {
+  const gp = Math.floor(cp / 100), sp = Math.floor((cp % 100) / 10), c = cp % 10;
+  return [gp && `${gp} gp`, sp && `${sp} sp`, c && `${c} cp`].filter(Boolean).join(" ") || "0 cp";
+}
+
+async function saveHero(play: NonNullable<Awaited<ReturnType<typeof loadPlay>>>) {
+  const s = play.state;
+  await db.update(characters).set({ state: s as unknown as Record<string, unknown>, updatedAt: new Date() }).where(eq(characters.id, play.hero.id));
+  const sheet = deriveHeroSheet(play.build, s);
+  await db.update(campaignCharacters).set({
+    hp: s.hp, hpMax: sheet.hp.max, tempHp: s.tempHp, xp: s.xp ?? 0, gold: s.coinsCp,
+    conditions: s.conditions ?? [], exhaustion: s.exhaustion ?? 0, deathSaves: s.deathSaves ?? { successes: 0, failures: 0 },
+    hitDice: { die: sheet.hitDice.die, max: sheet.hitDice.count, used: s.hitDiceUsed ?? 0 },
+    spellSlots: Object.fromEntries(Object.entries(sheet.spellcasting?.slots ?? {}).map(([l, n]) => [l, { max: n, used: s.slotsUsed?.[l] ?? 0 }])),
+    updatedAt: new Date(),
+  }).where(eq(campaignCharacters.id, play.link.id));
+}
+
+/* ------------------------------------------------------ out of character */
+
+async function oocTurn(play: NonNullable<Awaited<ReturnType<typeof loadPlay>>>, userId: string, question: string, emit: Emit) {
+  const c = play.campaign;
+  const ctx = await buildContext(play, c.currentLocationId, structuredClone(c.scene?.foes ?? []));
+  const history = await recentHistory(c.id);
+  let answer = "";
+  await chatStream({
+    task: "dm", campaignId: c.id,
+    messages: [
+      { role: "system", content: "You are the Dungeon Master answering an OUT-OF-CHARACTER question from the player (rules, their hero, what they know, a recap). Be brief and helpful (max ~120 words). Don't advance the story, don't reveal secrets the hero doesn't know, don't roll dice." },
+      { role: "system", content: ctx.state },
+      ...history.slice(-6),
+      { role: "user", content: question },
+    ],
+  }, (d) => { answer += d; emit("text", { text: d }); });
+  const session = await currentSession(c.id, c.currentSessionNo);
+  const now = Date.now();
+  await db.insert(turns).values([
+    { campaignId: c.id, sessionId: session.id, actorUserId: userId, kind: "ooc", content: question, createdAt: new Date(now - 1) },
+    { campaignId: c.id, sessionId: session.id, kind: "ooc", content: answer.trim() || "...", stateDelta: { answer: true }, createdAt: new Date(now) },
+  ]);
+  emit("done", { ooc: true });
+}
+
+/* ------------------------------------------------------- rolling memory */
+
+const SUMMARY = `You maintain the running memory of a D&D campaign for the DM. Merge the previous summary with the new events into ONE updated summary.
+Keep: names, places, promises, debts, enemies made, items of note, open mysteries, the hero's choices and their consequences.
+Drop: moment-to-moment detail, dice, flavour. Past tense, third person, plain prose. At most 350 words; compress the oldest parts the most.`;
+
+export async function maybeSummarize(campaignId: string, force = false): Promise<boolean> {
+  const [c] = await db.select().from(campaigns).where(eq(campaigns.id, campaignId));
+  if (!c) return false;
+  const [cnt] = await db.select({ n: sql<number>`count(*)::int` }).from(turns).where(and(eq(turns.campaignId, campaignId), eq(turns.kind, "dm")));
+  const n = cnt?.n ?? 0;
+  if (!force && n - c.summarizedTurns < SUMMARY_EVERY) return false;
+  if (n <= c.summarizedTurns) return false;
+  const dmRows = await db.select({ createdAt: turns.createdAt }).from(turns).where(and(eq(turns.campaignId, campaignId), eq(turns.kind, "dm"))).orderBy(asc(turns.createdAt)).offset(Math.max(0, c.summarizedTurns - 1)).limit(1);
+  const since = c.summarizedTurns > 0 ? dmRows[0]?.createdAt : undefined;
+  const rows = await db.select().from(turns)
+    .where(since ? and(eq(turns.campaignId, campaignId), gt(turns.createdAt, since)) : eq(turns.campaignId, campaignId))
+    .orderBy(asc(turns.createdAt));
+  const story = rows.filter((t) => t.kind === "player" || t.kind === "dm").map((t) => `${t.kind === "player" ? "PLAYER" : "DM"}: ${t.content}`).join("\n").slice(-24000);
+  if (!story) return false;
+  const res = await chat({
+    task: "summary", campaignId,
+    messages: [
+      { role: "system", content: SUMMARY },
+      { role: "user", content: `PREVIOUS SUMMARY:\n${c.rollingSummary || "(none yet)"}\n\nNEW EVENTS:\n${story}` },
+    ],
+  });
+  if (!res.content.trim()) return false;
+  await db.update(campaigns).set({ rollingSummary: res.content.trim().slice(0, 4000), summarizedTurns: n }).where(eq(campaigns.id, campaignId));
+  return true;
+}
+
+/** End the current session: recap in the journal, next session number. */
+export async function endSession(campaignId: string): Promise<{ recap: string; next: number }> {
+  await maybeSummarize(campaignId, true).catch(() => false);
+  const [c] = await db.select().from(campaigns).where(eq(campaigns.id, campaignId));
+  if (!c) throw new AiError("Campaign not found.", 404, "not_found");
+  const session = await currentSession(c.id, c.currentSessionNo);
+  const rows = await db.select().from(turns).where(and(eq(turns.campaignId, c.id), eq(turns.sessionId, session.id), eq(turns.kind, "dm"))).orderBy(asc(turns.createdAt));
+  let recap = "Nothing much happened this session.";
+  if (rows.length) {
+    const res = await chat({
+      task: "summary", campaignId: c.id,
+      messages: [
+        { role: "system", content: "Write a short 'Previously on...' recap (60-120 words, past tense, second person: 'you') of this game session for the player. Mention open threads at the end." },
+        { role: "user", content: rows.map((r) => (r.stateDelta as { summary?: string } | null)?.summary || r.content.slice(0, 300)).join("\n") },
+      ],
+    });
+    recap = res.content.trim() || recap;
+  }
+  await db.update(gameSessions).set({ endedAt: new Date(), recap }).where(eq(gameSessions.id, session.id));
+  await db.insert(journalEntries).values({ campaignId: c.id, sessionNo: c.currentSessionNo, kind: "recap", text: recap });
+  await db.update(campaigns).set({ currentSessionNo: c.currentSessionNo + 1 }).where(eq(campaigns.id, c.id));
+  return { recap, next: c.currentSessionNo + 1 };
+}

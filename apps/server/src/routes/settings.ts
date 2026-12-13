@@ -27,6 +27,7 @@ const modelPatch = z.object({
   fallbackModel: z.string().trim().max(120).nullable(),
   temperature: z.number().min(0).max(2).nullable(),
   maxTokens: z.number().int().min(16).max(32000).nullable(),
+  reasoning: z.enum(["off", "low", "medium", "high"]).nullable().optional(),
 });
 
 function keyHint(enc: string | null): string | null {
@@ -76,11 +77,12 @@ export async function settingsRoutes(app: FastifyInstance): Promise<void> {
       const r = rows.find((x) => x.task === d.task);
       return {
         task: d.task, label: d.label, kind: d.kind, description: d.description,
-        defaults: { primaryModel: d.primaryModel, fallbackModel: d.fallbackModel },
+        defaults: { primaryModel: d.primaryModel, fallbackModel: d.fallbackModel, reasoning: d.reasoning ?? null },
         primaryModel: r?.primaryModel ?? d.primaryModel,
         fallbackModel: r?.fallbackModel ?? null,
         temperature: r?.temperature ?? null,
         maxTokens: r?.maxTokens ?? null,
+        reasoning: r ? r.reasoning : (d.reasoning ?? null),
       };
     });
   });

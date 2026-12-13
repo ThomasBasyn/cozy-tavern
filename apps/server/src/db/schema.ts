@@ -49,6 +49,8 @@ export const modelConfigs = pgTable("model_configs", {
   temperature: real("temperature"),
   maxTokens: integer("max_tokens"),
   providerPrefs: jsonb("provider_prefs").$type<Record<string, unknown>>(),
+  /** OpenRouter reasoning: null = model default, "off", "low", "medium", "high". */
+  reasoning: text("reasoning"),
   ...timestamps,
 });
 
@@ -85,6 +87,12 @@ export const campaigns = pgTable("campaigns", {
   currentLocationId: uuid("current_location_id"),
   currentSessionNo: integer("current_session_no").notNull().default(1),
   rollingSummary: text("rolling_summary").notNull().default(""),
+  /** World bible written once at creation: region, factions, themes, secrets. Canon. */
+  worldNotes: text("world_notes").notNull().default(""),
+  /** Turn number of the last rolling-summary update. */
+  summarizedTurns: integer("summarized_turns").notNull().default(0),
+  /** Live scene state: foes currently in a fight (until the board/combat phase replaces it). */
+  scene: jsonb("scene").$type<{ foes: { id: string; name: string; monster?: string; ac: number; hp: number; hpMax: number; down: boolean }[] }>().notNull().default({ foes: [] }),
   inGameTime: jsonb("in_game_time").$type<{ day: number; minute: number }>().notNull()
     .default({ day: 1, minute: 480 }),
   packId: uuid("pack_id").references(() => campaignPacks.id),

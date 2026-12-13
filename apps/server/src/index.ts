@@ -15,6 +15,8 @@ import { settingsRoutes } from "./routes/settings.js";
 import { aiTestRoutes } from "./routes/ai-test.js";
 import { characterRoutes } from "./routes/characters.js";
 import { heroRoutes } from "./routes/heroes.js";
+import { campaignRoutes } from "./routes/campaigns.js";
+import { ensurePersonas } from "./game/personas.js";
 import { ensureModelDefaults, AiError } from "./ai/openrouter.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -33,6 +35,7 @@ async function main(): Promise<void> {
   app.log.info("Applying database migrations...");
   await runMigrations();
   await ensureModelDefaults();
+  await ensurePersonas();
   app.log.info("Migrations up to date.");
 
   await app.register(fastifyCompress, { global: true, threshold: 2048 });
@@ -43,6 +46,7 @@ async function main(): Promise<void> {
   await app.register(aiTestRoutes);
   await app.register(characterRoutes);
   await app.register(heroRoutes);
+  await app.register(campaignRoutes);
 
   app.setErrorHandler((err, req, reply) => {
     if (err instanceof AiError) return reply.code(err.status).send({ error: err.message, code: err.code });

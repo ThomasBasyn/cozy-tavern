@@ -10,7 +10,7 @@ export interface ItemInfo {
 export interface Hero {
   id: string; templateId: string | null; archived: boolean; createdAt: string;
   build: Build;
-  state: { hp: number; tempHp: number; inventory: InvItem[]; coinsCp: number; deeds: { title: string; text: string; at: string }[] };
+  state: { hp: number; tempHp: number; inventory: InvItem[]; coinsCp: number; deeds: { title: string; text: string; at: string }[]; campaignId?: string | null; dead?: boolean };
   sheet: Sheet & { equipped: Partial<Record<Slot, string>>; weightLb: number };
   itemInfo: Record<string, ItemInfo>;
   skillSources: Record<string, string>;

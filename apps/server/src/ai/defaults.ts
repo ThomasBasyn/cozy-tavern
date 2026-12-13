@@ -11,6 +11,8 @@ export interface TaskDefault {
   temperature: number | null;
   maxTokens: number | null;
   providerPrefs?: Record<string, unknown>;
+  /** null = model default, "off" | "low" | "medium" | "high" */
+  reasoning?: string | null;
   description: string;
 }
 
@@ -18,26 +20,26 @@ export const TASK_DEFAULTS: TaskDefault[] = [
   {
     task: "dm", label: "Dungeon Master", kind: "text",
     primaryModel: "deepseek/deepseek-v4.1-flash", fallbackModel: "anthropic/claude-haiku-5.5",
-    temperature: 0.85, maxTokens: 1200,
+    temperature: 0.85, maxTokens: 1200, reasoning: "off",
     description: "Narration, NPC dialogue and rules requests. Needs good prose + tool calling.",
   },
   {
     task: "state", label: "State updates (JSON)", kind: "text",
     primaryModel: "openai/gpt-oss-20b", fallbackModel: "qwen/qwen3.5-9b",
-    temperature: 0.1, maxTokens: 800,
+    temperature: 0.1, maxTokens: 800, reasoning: "off",
     providerPrefs: { require_parameters: true },
     description: "Repairs/extracts structured JSON. Cheapest model that returns valid JSON.",
   },
   {
     task: "summary", label: "Summaries & memory", kind: "text",
     primaryModel: "openai/gpt-oss-20b", fallbackModel: "qwen/qwen3.5-9b",
-    temperature: 0.3, maxTokens: 900,
+    temperature: 0.3, maxTokens: 900, reasoning: "off",
     description: "Rolling session summaries, recaps, canon contradiction checks.",
   },
   {
     task: "location", label: "Location & board generation", kind: "text",
     primaryModel: "deepseek/deepseek-v4.1-flash", fallbackModel: "anthropic/claude-haiku-5.5",
-    temperature: 0.7, maxTokens: 3000,
+    temperature: 0.7, maxTokens: 3000, reasoning: "low",
     description: "Generates a new location + grid once. After that it is canon.",
   },
   {

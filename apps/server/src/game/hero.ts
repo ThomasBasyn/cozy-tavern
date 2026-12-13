@@ -11,7 +11,19 @@ export type Slot = (typeof SLOTS)[number];
 
 export interface InvItem { id: string; index?: string; name: string; qty: number; slot: Slot | null }
 export interface Deed { title: string; text: string; at: string }
-export interface HeroState { hp: number; tempHp: number; inventory: InvItem[]; coinsCp: number; deeds: Deed[] }
+export interface HeroState {
+  hp: number; tempHp: number; inventory: InvItem[]; coinsCp: number; deeds: Deed[];
+  /* play state (added when the hero joins a campaign) */
+  campaignId?: string | null;
+  conditions?: string[];
+  deathSaves?: { successes: number; failures: number };
+  stable?: boolean;
+  dead?: boolean;
+  xp?: number;
+  slotsUsed?: Record<string, number>;
+  hitDiceUsed?: number;
+  exhaustion?: number;
+}
 
 const opts = () => creatorOptions();
 const itemDef = (index?: string) => (index ? opts().items.find((i) => i.index === index) : undefined);

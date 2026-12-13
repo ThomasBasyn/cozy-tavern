@@ -1,0 +1,269 @@
+<script lang="ts">
+  import { page } from "$app/state";
+  import { tick } from "svelte";
+  import { api } from "#lib/api.ts";
+  import { postStream } from "#lib/campaign/stream.ts";
+  import { MOODS, prose, type CampaignView, type Roll, type Turn } from "#lib/campaign/types.ts";
+  import RollCard from "#lib/campaign/RollCard.svelte";
+  import ScenePanel from "#lib/campaign/ScenePanel.svelte";
+  import HeroPanel from "#lib/campaign/HeroPanel.svelte";
+  import JournalPanel from "#lib/campaign/JournalPanel.svelte";
+  import TablePanel from "#lib/campaign/TablePanel.svelte";
+
+  const id = $derived(page.params.id!);
+
+  let c = $state<CampaignView | null>(null);
+  let turns = $state<Turn[]>([]);
+  let more = $state(false);
+  let loadError = $state("");
+  let tab = $state<"scene" | "hero" | "journal" | "table">("scene");
+  let sheetOpen = $state(false); // mobile side panel
+
+  let input = $state("");
+  let ooc = $state(false);
+  let error = $state("");
+  let live = $state<null | { kind: "dm" | "ooc"; text: string; rolls: Roll[]; status: string; changes: string[] }>(null);
+  let scroller = $state<HTMLDivElement | null>(null);
+  let box = $state<HTMLTextAreaElement | null>(null);
+
+  const busy = $derived(!!live);
+  const mood = $derived(MOODS[[...turns].reverse().find((t) => t.kind === "dm")?.mood ?? ""] ?? "#8a6e3a");
+  const hero = $derived(c?.hero);
+  const dead = $derived(!!hero?.state.dead);
+
+  async function loadCampaign() {
+    try { c = await api<CampaignView>(`/api/campaigns/${id}`); } catch (e) { loadError = (e as Error).message; }
+  }
+  async function loadTurns() {
+    const r = await api<{ more: boolean; turns: Turn[] }>(`/api/campaigns/${id}/turns?limit=40`);
+    turns = r.turns; more = r.more;
+  }
+  async function loadOlder() {
+    if (!turns.length) return;
+    const h = scroller?.scrollHeight ?? 0;
+    const r = await api<{ more: boolean; turns: Turn[] }>(`/api/campaigns/${id}/turns?limit=40&before=${encodeURIComponent(turns[0]!.at)}`);
+    turns = [...r.turns, ...turns]; more = r.more;
+    await tick();
+    if (scroller) scroller.scrollTop = scroller.scrollHeight - h;
+  }
+
+  $effect(() => {
+    id;
+    c = null; turns = []; loadError = "";
+    Promise.all([loadCampaign(), loadTurns()]).then(() => toBottom(true));
+  });
+
+  function nearBottom() { return !scroller || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 160; }
+  async function toBottom(force = false) {
+    if (!force && !nearBottom()) return;
+    await tick();
+    scroller?.scrollTo({ top: scroller.scrollHeight, behavior: force ? "instant" : "smooth" });
+  }
+
+  async function send(kind: "start" | "player" | "ooc", text = "") {
+    if (busy) return;
+    error = "";
+    const tmpId = `tmp-${Date.now()}`;
+    if (kind !== "start") {
+      turns = [...turns, { id: tmpId, kind: kind === "ooc" ? "ooc" : "player", content: text, mood: null, at: new Date().toISOString(), ooc: kind === "ooc", oocAnswer: false, changes: [], rolls: [] }];
+    }
+    live = { kind: kind === "ooc" ? "ooc" : "dm", text: "", rolls: [], status: kind === "start" ? "The Dungeon Master gathers their notes…" : "", changes: [] };
+    input = "";
+    toBottom(true);
+    let failed = false;
+    let moved = false;
+    try {
+      await postStream(`/api/campaigns/${id}/turn`, { kind, text }, (ev, d) => {
+        if (!live) return;
+        if (ev === "text") { live.text += d.text; live.status = ""; toBottom(); }
+        else if (ev === "status") live.status = d.text;
+        else if (ev === "roll") { live.rolls = [...live.rolls, d]; toBottom(); }
+        else if (ev === "hero" && c?.hero) Object.assign(c.hero.state, d);
+        else if (ev === "foes" && c) c.foes = (d as CampaignView["foes"]).filter((f) => !f.down);
+        else if (ev === "location") moved = true;
+        else if (ev === "done") live.changes = d.changes?.lines ?? [];
+        else if (ev === "error") { failed = true; error = d.error; }
+      });
+    } catch (e) {
+      failed = true; error = (e as Error).message || "Connection lost.";
+    }
+    if (failed) {
+      // undo the optimistic bubble and give the text back
+      turns = turns.filter((t) => t.id !== tmpId);
+      if (kind !== "start") input = text;
+      live = null;
+      // the server may still have finished the turn (e.g. connection dropped): resync
+      await Promise.all([loadTurns(), loadCampaign()]);
+      return;
+    }
+    await Promise.all([loadTurns(), loadCampaign()]);
+    live = null;
+    if (moved && tab !== "scene" && window.innerWidth > 900) tab = "scene";
+    toBottom(true);
+    box?.focus();
+  }
+
+  function submit() {
+    const t = input.trim();
+    if (!t || busy) return;
+    send(ooc ? "ooc" : "player", t);
+  }
+  function keydown(e: KeyboardEvent) {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); }
+  }
+  function act(text: string) { input = text; sheetOpen = false; box?.focus(); }
+
+  const TABS = [["scene", "Scene"], ["hero", "Hero"], ["journal", "Journal"], ["table", "Table"]] as const;
+</script>
+
+<svelte:head><title>{c?.name ?? "Campaign"} · Cozy Tavern</title></svelte:head>
+
+{#if loadError}
+  <div class="panel"><p class="msg error">{loadError}</p><a href="/campaigns">Back to campaigns</a></div>
+{:else if !c}
+  <p class="faint" style="text-align: center; margin-top: 25vh">Lighting the candles…</p>
+{:else}
+  <div class="play" style="--mood: {mood}">
+    <section class="story">
+      <div class="bar-top">
+        <a class="back" href="/campaigns" aria-label="All campaigns">‹</a>
+        <div class="title"><strong>{c.name}</strong><small>{c.location?.name ?? "Somewhere unknown"}{c.persona ? ` · ${c.persona.name}` : ""}</small></div>
+        {#if hero}<button class="hp-pill" class:low={hero.state.hp <= hero.sheet.hp.max / 3} onclick={() => { tab = "hero"; sheetOpen = true; }}>♥ {hero.state.hp}/{hero.sheet.hp.max}</button>{/if}
+      </div>
+
+      <div class="log" bind:this={scroller}>
+        {#if more}<button class="ghost older" onclick={loadOlder}>Earlier in the tale…</button>{/if}
+
+        {#if !c.started && !live}
+          <div class="begin">
+            <h2>{c.name}</h2>
+            <p class="muted"><em>{c.settingPrompt}</em></p>
+            {#if hero}<p>Starring <strong>{hero.name}</strong>, {hero.sheet.summary}.</p>{/if}
+            <button class="big" onclick={() => send("start")} disabled={c.status === "finished"}>Begin the tale</button>
+            <p class="faint small">The DM first writes the world and the place you start. That takes a few seconds.</p>
+          </div>
+        {/if}
+
+        {#each turns as t (t.id)}
+          {#if t.kind === "player"}
+            <div class="you"><p>{t.content}</p></div>
+          {:else if t.kind === "ooc"}
+            <div class="ooc" class:answer={t.oocAnswer}><small>{t.oocAnswer ? "DM (out of character)" : "You (out of character)"}</small><p>{t.content}</p></div>
+          {:else if t.kind === "dm"}
+            <article class="dm">
+              {#if t.rolls.length}<div class="rolls">{#each t.rolls as r (r.id)}<RollCard roll={r} />{/each}</div>{/if}
+              {#each prose(t.content) as p, i (i)}<p>{@html p}</p>{/each}
+              {#if t.changes.length}<div class="changes">{#each t.changes as ch, i (i)}<span>{ch}</span>{/each}</div>{/if}
+            </article>
+          {/if}
+        {/each}
+
+        {#if live}
+          <article class="dm live" class:oocl={live.kind === "ooc"}>
+            {#if live.rolls.length}<div class="rolls">{#each live.rolls as r (r.id)}<RollCard roll={r} />{/each}</div>{/if}
+            {#each prose(live.text) as p, i (i)}<p>{@html p}</p>{/each}
+            {#if live.status || !live.text}<p class="status"><span class="dots"><i></i><i></i><i></i></span> {live.status || (live.rolls.length ? "The dice settle…" : "The DM considers…")}</p>{/if}
+          </article>
+        {/if}
+
+        {#if dead}<div class="msg error fallen">{hero?.name} has fallen. The tale is over, but you can still ask the DM questions out of character.</div>{/if}
+        {#if c.status === "finished"}<div class="msg warn fallen">This campaign is finished. Reopen it from the Table tab to continue.</div>{/if}
+      </div>
+
+      {#if c.started && c.status !== "finished"}
+        <form class="composer" onsubmit={(e) => { e.preventDefault(); submit(); }}>
+          {#if error}<p class="msg error err">{error} <button type="button" class="ghost tiny" onclick={() => (error = "")}>✕</button></p>{/if}
+          <div class="inrow">
+            <button type="button" class="mode" class:on={ooc} onclick={() => (ooc = !ooc)} title="Out of character: ask the DM about rules, your hero or the story so far">{ooc ? "OOC" : "IC"}</button>
+            <textarea bind:this={box} rows="1" maxlength="2000" bind:value={input} onkeydown={keydown} disabled={busy || (dead && !ooc)}
+              placeholder={ooc ? "Ask the DM something (out of character)…" : dead ? "Switch to OOC to talk to the DM" : "What do you do?"}></textarea>
+            <button type="submit" disabled={busy || !input.trim() || (dead && !ooc)}>{busy ? "…" : "Send"}</button>
+          </div>
+        </form>
+      {/if}
+    </section>
+
+    <aside class="side" class:open={sheetOpen}>
+      <div class="sheet-handle"><button class="ghost tiny" onclick={() => (sheetOpen = false)}>Close</button></div>
+      <nav class="tabs">{#each TABS as [k, label] (k)}<button class:active={tab === k} onclick={() => (tab = k)}>{label}</button>{/each}</nav>
+      <div class="pane">
+        {#if tab === "scene"}<ScenePanel {c} onAct={act} />
+        {:else if tab === "hero" && c.hero}<HeroPanel {c} />
+        {:else if tab === "journal"}<JournalPanel {c} />
+        {:else if tab === "table"}<TablePanel {c} reload={loadCampaign} {busy} />{/if}
+      </div>
+    </aside>
+
+    <nav class="mobile-tabs">{#each TABS as [k, label] (k)}<button class="ghost" onclick={() => { tab = k; sheetOpen = true; }}>{label}</button>{/each}</nav>
+    {#if sheetOpen}<div class="scrim" role="presentation" onclick={() => (sheetOpen = false)}></div>{/if}
+  </div>
+{/if}
+
+<style>
+  .play {
+    display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 1rem;
+    height: calc(100dvh - 3.6rem - env(safe-area-inset-top)); margin: -1.5rem -1rem -4rem; padding: 0.8rem 1rem 0.8rem;
+  }
+  .story { display: flex; flex-direction: column; min-height: 0; border: 1px solid var(--line); border-radius: 14px; background: #120d0a99; overflow: hidden; box-shadow: 0 -2px 0 var(--mood) inset, 0 0 40px color-mix(in srgb, var(--mood) 12%, transparent); transition: box-shadow 1s; }
+  .bar-top { display: flex; align-items: center; gap: 0.7rem; padding: 0.55rem 0.9rem; border-bottom: 1px solid var(--line); background: #1e1712cc; }
+  .back { font-size: 1.6rem; line-height: 1; text-decoration: none; color: var(--gold-dim); }
+  .title { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+  .title strong { font-family: var(--font-display); color: var(--gold); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .title small { color: var(--ink-faint); font-size: 0.8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hp-pill { background: transparent; color: #c8e0bb; border: 1px solid #7fa86b66; border-radius: 99px; padding: 0.2rem 0.7rem; font-size: 0.78rem; }
+  .hp-pill.low { color: #f0b3a6; border-color: #c4553f88; animation: pulse 1.6s infinite; }
+  @keyframes pulse { 50% { box-shadow: 0 0 10px #c4553f66; } }
+
+  .log { flex: 1; overflow-y: auto; padding: 1.2rem clamp(0.9rem, 3vw, 2.2rem) 1rem; scroll-behavior: auto; overscroll-behavior: contain; }
+  .older { display: block; margin: 0 auto 1rem; font-size: 0.72rem; }
+  .dm { margin: 0 0 1.3rem; max-width: 46rem; }
+  .dm p { font-size: 1.08rem; line-height: 1.6; margin: 0 0 0.7rem; }
+  .dm p:first-of-type::first-letter { font-family: var(--font-display); color: var(--gold); }
+  .you { display: flex; justify-content: flex-end; margin: 0 0 1.1rem; }
+  .you p { max-width: 80%; margin: 0; padding: 0.5rem 0.85rem; border-radius: 14px 14px 4px 14px; background: #2c2119; border: 1px solid var(--gold-dim); font-style: italic; color: var(--ink); white-space: pre-wrap; }
+  .ooc { margin: 0 0 1rem; padding: 0.4rem 0.8rem; border-left: 2px dashed var(--line); color: var(--ink-dim); font-size: 0.95rem; }
+  .ooc small { font-family: var(--font-display); font-size: 0.6rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-faint); }
+  .ooc p { margin: 0.1rem 0 0; white-space: pre-wrap; }
+  .ooc.answer { border-left-color: #86b0c9; }
+  .oocl p { color: var(--ink-dim); font-size: 0.98rem; }
+  .rolls { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-bottom: 0.6rem; }
+  .changes { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-top: -0.2rem; }
+  .changes span { font-size: 0.75rem; color: var(--gold-2); border: 1px solid #8a6e3a66; border-radius: 99px; padding: 0.05rem 0.55rem; background: #d8b46a0d; }
+  .status { color: var(--ink-faint); font-style: italic; font-size: 0.95rem !important; }
+  .dots { display: inline-flex; gap: 3px; margin-right: 0.3rem; }
+  .dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--gold-dim); animation: blink 1.2s infinite; }
+  .dots i:nth-child(2) { animation-delay: 0.2s; } .dots i:nth-child(3) { animation-delay: 0.4s; }
+  @keyframes blink { 0%, 80%, 100% { opacity: 0.25; } 40% { opacity: 1; } }
+  .live p:last-of-type:not(.status)::after { content: "▍"; color: var(--gold-dim); animation: blink 1s infinite; margin-left: 2px; }
+  .begin { text-align: center; max-width: 36rem; margin: 8vh auto 0; }
+  .begin .big { font-size: 1.05rem; padding: 0.85rem 1.8rem; margin: 0.8rem 0; }
+  .small { font-size: 0.85rem; }
+  .fallen { max-width: 46rem; }
+
+  .composer { border-top: 1px solid var(--line); padding: 0.6rem 0.7rem calc(0.6rem + env(safe-area-inset-bottom)); background: #1e1712ee; }
+  .inrow { display: flex; gap: 0.5rem; align-items: flex-end; }
+  .composer textarea { min-height: 2.6rem; max-height: 9rem; resize: none; field-sizing: content; padding: 0.55rem 0.75rem; }
+  .mode { background: transparent; color: var(--ink-dim); border-color: var(--line); padding: 0.55rem 0.6rem; font-size: 0.7rem; min-width: 2.9rem; justify-content: center; }
+  .mode.on { color: #86b0c9; border-color: #86b0c9; }
+  .err { margin: 0 0 0.5rem; display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
+  .tiny { padding: 0.15rem 0.5rem; font-size: 0.7rem; }
+
+  .side { display: flex; flex-direction: column; min-height: 0; border: 1px solid var(--line); border-radius: 14px; background: linear-gradient(180deg, var(--panel), var(--bg-2)); overflow: hidden; }
+  .tabs { display: grid; grid-template-columns: repeat(4, 1fr); border-bottom: 1px solid var(--line); }
+  .tabs button { background: transparent; color: var(--ink-dim); border: 0; border-radius: 0; justify-content: center; padding: 0.7rem 0.2rem; font-size: 0.72rem; }
+  .tabs button.active { color: var(--gold); box-shadow: inset 0 -2px 0 var(--gold); }
+  .pane { flex: 1; overflow-y: auto; padding: 1rem; }
+  .sheet-handle, .mobile-tabs, .scrim { display: none; }
+
+  @media (max-width: 900px) {
+    .play { grid-template-columns: 1fr; padding: 0.5rem; gap: 0; height: calc(100dvh - 3.3rem - env(safe-area-inset-top)); margin: -1.5rem -1rem -4rem; grid-template-rows: minmax(0, 1fr) auto; }
+    .mobile-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.3rem; padding-top: 0.4rem; }
+    .mobile-tabs button { justify-content: center; padding: 0.4rem 0.2rem; font-size: 0.68rem; }
+    .side { position: fixed; left: 0; right: 0; bottom: 0; height: 78dvh; z-index: 40; border-radius: 16px 16px 0 0; transform: translateY(105%); transition: transform 0.25s ease; padding-bottom: env(safe-area-inset-bottom); }
+    .side.open { transform: none; }
+    .sheet-handle { display: flex; justify-content: flex-end; padding: 0.4rem 0.6rem 0; }
+    .scrim { display: block; position: fixed; inset: 0; background: #0008; z-index: 39; }
+    .dm p { font-size: 1.02rem; }
+    .log { padding-top: 0.9rem; }
+  }
+</style>

@@ -3,7 +3,7 @@
 A self-hosted AI Dungeon Master for solo and small-party D&D 5e (SRD 5.2).
 Runs as a Docker Compose stack on a home server and is reached over Tailscale.
 
-> Status: **Phase 1d**. Login, Settings, the OpenRouter client and the full character creator are in place. Campaign play starts in 1e.
+> Status: **Phase 1e (MVP complete)**. Login, Settings, the OpenRouter client, the character creator, heroes and campaign play with the AI Dungeon Master are in place. Next: the board, tokens and full combat (phase 2).
 
 ## Core ideas
 
@@ -87,7 +87,8 @@ pnpm seed:srd       # seed SRD monsters into your local database
 apps/web/           SvelteKit SPA (served by the Fastify server from apps/web/build)
 apps/server/        Fastify API, Drizzle schema + migrations
   src/ai/           OpenRouter client, model defaults, catalog, budget
-  src/game/         character creator: options, validation, sheet, autocomplete, AI quick build
+  src/game/         character creator, heroes, and play: world.ts (canon places),
+                    dm-tools.ts (tools the DM calls), turn.ts (turn pipeline + memory), personas.ts
   src/db/           schema.ts, client, migrator
   src/routes/       HTTP routes
   src/scripts/      seed-srd (and later: backup, import/export)
@@ -128,6 +129,44 @@ The creator walks through 10 steps: Concept, Species, Class, Background, Abiliti
 - The rules of a hero (class, stats) are fixed and change later through play and level-ups. Name, story and looks can still be edited.
 - Item icons and the portrait emblems are original SVG artwork. Painted portraits and item art come in phase 3.
 
+## Campaigns and the AI Dungeon Master
+
+**Creating a campaign.** Pick a free hero, describe the setting (or click an idea), and choose the content rating, the DM personality, milestones or XP, and optional house rules. A hero can only be in one campaign at a time. Whatever they gain or lose (HP, items, coins, XP) stays with the hero.
+
+**Begin the tale.** On the first turn the DM writes a *world bible* (region, factions, threat, secrets) and generates the starting place. Both become canon.
+
+**Playing.** You write what your hero does and the DM answers, streaming. Every turn works like this:
+
+1. The server builds a compact context: rules, DM style, house rules and your story wishes, the canon of the current place, the hero, quests, open threads, the rolling summary and the last few turns.
+2. The model can call tools. Every tool is code, not the model:
+   - checks, saves and attacks with the hero's real modifiers
+   - enemy attacks, damage and healing, which change the hero's HP
+   - spell slots, death saves, short and long rests, raw dice
+   - SRD monster lookup and tracked foes (HP and AC)
+   - `enter_location`
+3. The model ends with `finish_turn`, which records what changed: world events with a reason, new NPCs, attitudes and NPC memories, quests, facts, items, coins, XP, time and mood. If the model forgets `finish_turn`, a cheap model extracts the changes from the narration.
+4. Everything is saved in one go: turns, rolls, world events and the hero.
+
+**A world that stays put.**
+- A place is generated once and stored. Coming back shows the same room, the same people, plus every logged change ("the table lies smashed").
+- Exits link places both ways. A blocked exit (for example a barred trapdoor) stays blocked until the story opens it.
+- New places are never created twice under the same name.
+
+**Memory.**
+- Every 10 DM turns a cheap model folds the story into a rolling summary.
+- *End session* writes a recap to the chronicle.
+- Long-term vector memory comes in phase 2.
+
+**Out of character.** Switch the composer to OOC to ask the DM about rules, your hero or the story so far, without advancing time.
+
+**The side panel** has four tabs:
+- **Scene:** the place, people, foes and ways out. Click one to fill in an action.
+- **Hero:** HP, stats, attacks, slots and pack.
+- **Journal:** quests, threads, people met, places and the chronicle.
+- **Table:** story wishes, house rules, DM style, content rating, end session, finish or delete. Deleting needs a typed word.
+
+**DM personalities:** The Hearthkeeper, The Grim Chronicler, The Jester, The Cinematic Bard, The Rules Sage and The Patient Mentor. Every one is fair but strict and follows the same rules; only the storytelling style changes.
+
 ## AI calls and costs
 
 Every AI call goes through `apps/server/src/ai/openrouter.ts`:
@@ -137,6 +176,8 @@ Every AI call goes through `apps/server/src/ai/openrouter.ts`:
 - If the primary model keeps failing, the fallback model takes over. Streaming responses only fall back before the first token, so you never see duplicate text.
 - Every attempt is logged in `ai_calls` with its tokens and the real cost (`usage.cost` from OpenRouter).
 - When the monthly cap is reached, AI calls stop. Settings shows a warning once usage passes the warn percentage.
+- **Thinking** (reasoning) is set per task in Settings. It is *off* by default for the DM, state and summary tasks, because that is cheaper and faster, and *low* for world building. Some models require reasoning. For those, the request is retried once without the setting.
+- The cost per campaign is shown on the campaign list and in the Table tab.
 
 ## Rules engine
 
@@ -157,7 +198,7 @@ All dice are rolled in code using `crypto.randomInt`. The LLM never decides a ro
 
 ## Roadmap
 
-1. **MVP**: character creation, AI DM chat, rules engine, persistent locations, cost tracking (steps 1a–1e)
+1. **MVP** (done): character creation, AI DM chat, rules engine, persistent locations, cost tracking (steps 1a–1e)
 2. Board + tokens, combat, memory, journal
 3. Portraits and scene images, voice (Kokoro)
 4. Multiple campaigns, companions, campaign packs, achievements, music

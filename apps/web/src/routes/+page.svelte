@@ -3,10 +3,12 @@
   import { session } from "#lib/session.svelte.ts";
   import BudgetBar from "#lib/BudgetBar.svelte";
   import HeroCard from "#lib/hero/HeroCard.svelte";
+  import CampaignCard from "#lib/campaign/CampaignCard.svelte";
 
   let budget = $state<Budget | null>(null);
   let hasKey = $state(true);
   let chars = $state<{ id: string; name: string; summary: string; complete: boolean }[]>([]);
+  let campaigns = $state<any[]>([]);
   let heroes = $state<{ id: string; name: string; level: number; className: string; classLabel: string; epithet: string }[]>([]);
 
   $effect(() => {
@@ -14,6 +16,7 @@
     api<{ hasKey: boolean }>("/api/settings").then((s) => (hasKey = s.hasKey)).catch(() => {});
     api<typeof chars>("/api/characters").then((r) => (chars = r)).catch(() => {});
     api<typeof heroes>("/api/heroes").then((r) => (heroes = r)).catch(() => {});
+    api<any[]>("/api/campaigns").then((r) => (campaigns = r.filter((c) => c.status !== "finished"))).catch(() => {});
   });
 </script>
 
@@ -31,8 +34,14 @@
 {/if}
 
 <div class="panel">
-  <h2>Campaigns</h2>
-  <p class="faint">Coming in step 1e: create a campaign from a prompt and start playing.</p>
+  <div class="row" style="justify-content: space-between"><h2 style="margin: 0">Campaigns</h2><a href="/campaigns">All campaigns →</a></div>
+  {#if campaigns.length}
+    <div class="camps">{#each campaigns.slice(0, 3) as c (c.id)}<CampaignCard {c} />{/each}</div>
+    <a class="btn" style="margin-top: 0.9rem" href="/campaigns/new">New campaign</a>
+  {:else}
+    <p class="faint" style="margin-top: 0.6rem">{heroes.length ? "Your heroes are waiting by the fire. Start a tale!" : "Create a hero first, then start a campaign."}</p>
+    {#if heroes.length}<a class="btn" href="/campaigns/new">New campaign</a>{/if}
+  {/if}
 </div>
 
 <div class="panel">
@@ -54,5 +63,6 @@
 
 <style>
   .hero { margin: 1rem 0 1.5rem; }
+  .camps { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.6rem; margin-top: 0.8rem; }
   .herocards { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 0.8rem; margin-top: 0.8rem; }
 </style>

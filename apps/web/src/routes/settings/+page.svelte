@@ -10,8 +10,9 @@
   }
   interface ModelCfg {
     task: string; label: string; kind: "text" | "image" | "local"; description: string;
-    defaults: { primaryModel: string; fallbackModel: string | null };
+    defaults: { primaryModel: string; fallbackModel: string | null; reasoning: ModelCfg["reasoning"] };
     primaryModel: string; fallbackModel: string | null; temperature: number | null; maxTokens: number | null;
+    reasoning: "off" | "low" | "medium" | "high" | null;
   }
   interface CatalogModel {
     id: string; name: string; contextLength: number | null; promptPerM: number | null; completionPerM: number | null;
@@ -101,6 +102,7 @@
         primaryModel: m.primaryModel, fallbackModel: m.fallbackModel || null,
         temperature: m.temperature === null || (m.temperature as unknown) === "" ? null : Number(m.temperature),
         maxTokens: m.maxTokens === null || (m.maxTokens as unknown) === "" ? null : Number(m.maxTokens),
+        reasoning: m.reasoning || null,
       } });
       flash(`model-${m.task}`, "ok", "Saved.");
     } catch (e) { flash(`model-${m.task}`, "error", (e as Error).message); }
@@ -108,6 +110,7 @@
   function resetModel(m: ModelCfg) {
     m.primaryModel = m.defaults.primaryModel;
     m.fallbackModel = m.defaults.fallbackModel;
+    m.reasoning = m.defaults.reasoning;
   }
 
   /* ------------------------------------------------------------ test */
@@ -190,6 +193,16 @@
               <div>
                 <label for="mt-{m.task}">Max output tokens</label>
                 <input id="mt-{m.task}" type="number" step="50" min="16" bind:value={m.maxTokens} />
+              </div>
+              <div>
+                <label for="r-{m.task}">Thinking</label>
+                <select id="r-{m.task}" bind:value={m.reasoning}>
+                  <option value={null}>Model default</option>
+                  <option value="off">Off (cheapest, fastest)</option>
+                  <option value="low">Low</option>
+                  <option value="medium">Medium</option>
+                  <option value="high">High</option>
+                </select>
               </div>
             {/if}
           </div>

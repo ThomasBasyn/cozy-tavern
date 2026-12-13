@@ -94,6 +94,8 @@
       <p class="muted"><em>Level {s.level} {subtitle}</em>{hero.archived ? " · archived" : ""}</p>
     </div>
     <div class="acts">
+      {#if hero.state.campaignId}<a class="btn" href="/campaigns/{hero.state.campaignId}">Continue adventure</a>
+      {:else if !hero.state.dead}<a class="btn" href="/campaigns/new?hero={hero.id}">Start a campaign</a>{/if}
       <button class="ghost" onclick={startEdit}>Edit story</button>
       <button class="ghost" onclick={archive}>{hero.archived ? "Unarchive" : "Archive"}</button>
       <button class="danger" onclick={openDelete}>Delete</button>
