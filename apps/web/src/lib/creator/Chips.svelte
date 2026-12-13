@@ -1,13 +1,16 @@
 <script lang="ts">
   /** Multi-select chips with a maximum. */
   interface Item { index: string; name: string; note?: string; disabled?: boolean }
-  let { items, selected = $bindable([]), max, onchange }: { items: Item[]; selected: string[]; max: number; onchange?: () => void } = $props();
+  // No fallback value on purpose: Svelte 5 forbids bind:selected={undefined} on a prop with a fallback,
+  // and a choice that hasn't been made yet is undefined in the build.
+  let { items, selected = $bindable(), max, onchange }: { items: Item[]; selected: string[] | undefined; max: number; onchange?: () => void } = $props();
+  const sel = $derived(selected ?? []);
 
   function toggle(i: Item) {
     if (i.disabled) return;
-    if (selected.includes(i.index)) selected = selected.filter((x) => x !== i.index);
+    if (sel.includes(i.index)) selected = sel.filter((x) => x !== i.index);
     else if (max === 1) selected = [i.index];
-    else if (selected.length < max) selected = [...selected, i.index];
+    else if (sel.length < max) selected = [...sel, i.index];
     else return;
     onchange?.();
   }
@@ -15,13 +18,13 @@
 
 <div class="chips">
   {#each items as i (i.index)}
-    <button type="button" class="chip" class:on={selected.includes(i.index)} class:off={i.disabled || (!selected.includes(i.index) && selected.length >= max && max > 1)}
+    <button type="button" class="chip" class:on={sel.includes(i.index)} class:off={i.disabled || (!sel.includes(i.index) && sel.length >= max && max > 1)}
       onclick={() => toggle(i)} title={i.note ?? ""}>
       {i.name}{#if i.note}<small> · {i.note}</small>{/if}
     </button>
   {/each}
 </div>
-<small class="faint">{selected.length} / {max} chosen</small>
+<small class="faint">{sel.length} / {max} chosen</small>
 
 <style>
   .chips { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.4rem 0 0.2rem; }
