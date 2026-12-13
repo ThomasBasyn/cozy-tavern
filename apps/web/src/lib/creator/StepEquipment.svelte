@@ -1,12 +1,11 @@
 <script lang="ts">
-  import { creator, type EquipOption } from "./state.svelte.ts";
+  import { creator, coins, type EquipOption } from "./state.svelte.ts";
   import Card from "./Card.svelte";
 
   const o = $derived(creator.options!);
   const b = $derived(creator.build);
   const c = $derived(creator.cls);
   const bg = $derived(creator.background);
-  const gp = (cp: number) => (cp % 100 === 0 ? `${cp / 100} gp` : cp % 10 === 0 ? `${cp / 10} sp` : `${cp} cp`);
 
   let q = $state("");
   let cat = $state("all");
@@ -34,7 +33,7 @@
 {#snippet options(list: EquipOption[], field: "classOption" | "backgroundOption")}
   <div class="cards">
     {#each list as e (e.label)}
-      <Card title={optLabel(e)} subtitle={`${e.gold} gp`} selected={b.equipment[field] === e.label} onclick={() => { creator.build.equipment[field] = e.label; creator.touch(); }}>
+      <Card title={optLabel(e)} subtitle={`${e.gold} gp included`} selected={b.equipment[field] === e.label} onclick={() => { creator.build.equipment[field] = e.label; creator.touch(); }}>
         {e.items.map((i) => `${i.qty > 1 ? i.qty + "× " : ""}${i.name}`).join(", ") || "Buy your own gear below"}
       </Card>
     {/each}
@@ -59,7 +58,7 @@
   <p class="muted">Custom background: you start with 50 gp to spend below.</p>
 {/if}
 
-<h3>Shop <span class="faint">· {gp(goldLeft)} left</span></h3>
+<h3>Shop <span class="faint">· {coins(goldLeft)} left</span></h3>
 <div class="row filters">
   <input placeholder="Search items…" bind:value={q} style="flex: 1; min-width: 160px" />
   <select bind:value={cat} style="width: auto">{#each CATS as [k, l] (k)}<option value={k}>{l}</option>{/each}</select>
@@ -68,15 +67,15 @@
   <div class="bought">
     {#each b.equipment.purchases as p (p.index)}
       {@const it = o.items.find((x) => x.index === p.index)}
-      <span class="tag">{p.qty}× {it?.name} <button class="ghost xs" onclick={() => unbuy(p.index)}>−</button><button class="ghost xs" onclick={() => buy(p.index)}>+</button></span>
+      <span class="tag">{p.qty}× {it?.name}{it && it.bundle > 1 ? ` (${it.bundle})` : ""} <span class="faint">{it ? coins(it.costCp * p.qty) : ""}</span> <button class="ghost xs" onclick={() => unbuy(p.index)}>−</button><button class="ghost xs" onclick={() => buy(p.index)}>+</button></span>
     {/each}
   </div>
 {/if}
 <div class="shop">
   {#each shop.slice(0, 60) as i (i.index)}
     <div class="item">
-      <span>{i.name} <small class="faint">{i.weapon?.damage ? `${i.weapon.damage} ${i.weapon.damageType ?? ""}` : ""}{i.armor ? `AC ${i.armor.base}${i.armor.dexBonus ? (i.armor.maxBonus ? ` + DEX (max ${i.armor.maxBonus})` : " + DEX") : ""}` : ""}</small></span>
-      <span class="num">{gp(i.costCp)}</span>
+      <span>{i.name}{i.bundle > 1 ? ` (${i.bundle})` : ""} <small class="faint">{i.weapon?.damage ? `${i.weapon.damage} ${i.weapon.damageType ?? ""}` : ""}{i.armor ? `AC ${i.armor.base}${i.armor.dexBonus ? (i.armor.maxBonus ? ` + DEX (max ${i.armor.maxBonus})` : " + DEX") : ""}` : ""}</small></span>
+      <span class="num">{coins(i.costCp)}</span>
       <button class="ghost xs" disabled={i.costCp > goldLeft} onclick={() => buy(i.index)}>Buy</button>
     </div>
   {/each}

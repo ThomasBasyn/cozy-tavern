@@ -55,3 +55,23 @@ describe("derived sheet", () => {
     expect(validateBuild(empty).map((i) => i.step)).toEqual(expect.arrayContaining(["concept", "species", "class", "background"]));
   });
 });
+
+describe("gear and gold", () => {
+  it("fixes wrong upstream prices", () => {
+    const price = (i: string) => o.items.find((x) => x.index === i)!.costCp;
+    expect(price("longbow")).toBe(5000);
+    expect(price("javelin")).toBe(50);
+    expect(price("spear")).toBe(100);
+    expect(price("dart")).toBe(5);
+    expect(price("hand-crossbow")).toBe(7500);
+  });
+  it("buys bundles and keeps gold exact", () => {
+    const b = autoComplete({ name: "G", className: "ranger", species: "dwarf", background: "custom",
+      equipment: { classOption: "B", backgroundOption: null, picks: {}, purchases: [], armor: null, shield: true } } as never);
+    b.equipment.purchases = [{ index: "arrows", qty: 1 }, { index: "longbow", qty: 1 }, { index: "dice", qty: 1 }];
+    const s = deriveSheet(b);
+    // 150 gp (ranger B) + 50 gp (custom background) - 1 gp - 50 gp - 1 sp = 148 gp 9 sp
+    expect(s.gold).toEqual({ gp: 148, sp: 9, cp: 0 });
+    expect(s.inventory.find((i) => i.name === "Arrows")?.qty).toBe(20);
+  });
+});

@@ -81,6 +81,8 @@ export interface CreatorOptions {
   }[];
   items: {
     index: string; name: string; categories: string[]; costCp: number; weight: number | null;
+    /** Items sold in bundles (20 arrows, 50 ball bearings…): costCp buys this many. */
+    bundle: number;
     armor?: { base: number; dexBonus: boolean; maxBonus: number | null; stealthDisadvantage: boolean; strMin: number };
     weapon?: { damage: string | null; damageType: string | null; twoHanded: string | null; properties: string[]; mastery: string | null; range: { normal: number; long?: number } | null };
   }[];
@@ -185,6 +187,18 @@ const ORDERS: Record<string, ClassOpt["order"]> = {
     { index: "magician", name: "Magician", description: "One extra Druid cantrip, and add your Wisdom modifier (min +1) to Intelligence (Arcana or Nature) checks." },
     { index: "warden", name: "Warden", description: "Proficiency with Martial weapons and training with Medium armor." },
   ] },
+};
+
+/**
+ * Price fixes: the upstream 5e-database 2024 data has a few wrong costs.
+ * Values below are the SRD 5.2 prices, in copper pieces.
+ */
+const PRICE_FIXES_CP: Record<string, number> = {
+  javelin: 50,          // 5 sp (data: 5 gp)
+  spear: 100,           // 1 gp (data: 5 gp)
+  dart: 5,              // 5 cp (data: 5 gp)
+  "hand-crossbow": 7500, // 75 gp (data: 25 gp)
+  longbow: 5000,        // 50 gp (data: 5 gp)
 };
 
 /* Weapon mastery count for classes whose level table doesn't list it. */
@@ -322,7 +336,8 @@ export function creatorOptions(): CreatorOptions {
   const items = (srd.equipment() as any[]).map((e) => {
     const cats = (e.equipment_categories ?? []).map((c: any) => c.index);
     const item: CreatorOptions["items"][number] = {
-      index: e.index, name: e.name, categories: cats, costCp: costInCp(e.cost), weight: e.weight ?? null,
+      index: e.index, name: e.name, categories: cats, costCp: PRICE_FIXES_CP[e.index] ?? costInCp(e.cost), weight: e.weight ?? null,
+      bundle: typeof e.quantity === "number" && e.quantity > 1 ? e.quantity : 1,
     };
     if (e.armor_class) {
       item.armor = {

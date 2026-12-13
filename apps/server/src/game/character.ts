@@ -226,10 +226,11 @@ export function inventory(b: Build): { items: { name: string; qty: number; index
     const bo = bg(b)?.equipment.find((e) => e.label === b.equipment.backgroundOption);
     if (bo) { bo.items.forEach(add); gold += bo.gold * 100; }
   }
+  // purchases are counted in bundles: 1× Arrows = 20 arrows for 1 gp
   for (const p of b.equipment.purchases) {
     const item = opts().items.find((x) => x.index === p.index);
     if (!item) continue;
-    items.push({ name: item.name, qty: p.qty, index: item.index });
+    items.push({ name: item.name, qty: p.qty * item.bundle, index: item.index });
     gold -= item.costCp * p.qty;
   }
   // merge duplicates

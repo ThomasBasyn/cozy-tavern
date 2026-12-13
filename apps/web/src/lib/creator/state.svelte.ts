@@ -21,7 +21,7 @@ export interface Options {
   languages: { index: string; name: string; rare: boolean }[];
   tools: Opt[];
   spells: { index: string; name: string; level: number; school: string; classes: string[]; castingTime: string; range: string; components: string[]; duration: string; concentration: boolean; ritual: boolean; description: string }[];
-  items: { index: string; name: string; categories: string[]; costCp: number; weight: number | null; armor?: { base: number; dexBonus: boolean; maxBonus: number | null }; weapon?: { damage: string | null; damageType: string | null; properties: string[]; mastery: string | null } }[];
+  items: { index: string; name: string; categories: string[]; costCp: number; weight: number | null; bundle: number; armor?: { base: number; dexBonus: boolean; maxBonus: number | null }; weapon?: { damage: string | null; damageType: string | null; properties: string[]; mastery: string | null } }[];
   invocations: { index: string; name: string; minLevel: number; description: string }[];
   alignments: string[];
   abilities: Ab[];
@@ -154,6 +154,14 @@ class CreatorState {
 }
 
 export const creator = new CreatorState();
+
+/** 12590 -> "125 gp, 9 sp" ; 5 -> "5 cp" */
+export function coins(cp: number): string {
+  const v = Math.max(0, Math.round(cp));
+  const gp = Math.floor(v / 100), sp = Math.floor((v % 100) / 10), c = v % 10;
+  const parts = [gp ? `${gp} gp` : "", sp ? `${sp} sp` : "", c ? `${c} cp` : ""].filter(Boolean);
+  return parts.length ? parts.join(", ") : "0 gp";
+}
 
 export const fmtMod = (n: number) => (n >= 0 ? `+${n}` : `${n}`);
 export const AB_NAMES: Record<Ab, string> = { str: "Strength", dex: "Dexterity", con: "Constitution", int: "Intelligence", wis: "Wisdom", cha: "Charisma" };
