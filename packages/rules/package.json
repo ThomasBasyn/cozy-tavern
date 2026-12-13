@@ -1,0 +1,25 @@
+{
+  "name": "@cozytavern/rules",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "D&D 5e (SRD 5.2) rules engine: dice, checks, combat, death saves, rests, leveling. No AI, pure code.",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

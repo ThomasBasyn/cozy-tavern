@@ -3,7 +3,7 @@
 A self-hosted AI Dungeon Master for solo and small-party D&D 5e (SRD 5.2).
 Runs as a Docker Compose stack on a home server and is reached over Tailscale.
 
-> Status: **Phase 1a**. The project skeleton, database schema and health check are in place. There is no gameplay yet.
+> Status: **Phase 1b**. The skeleton, database schema, health check, rules engine and SRD 5.2 data are in place. There is no gameplay yet.
 
 ## Core ideas
 
@@ -40,6 +40,9 @@ mkdir -p data && sudo chown -R 1000:1000 data
 docker compose up -d --build
 docker compose logs -f app        # wait for "Migrations up to date."
 curl http://127.0.0.1:3320/api/health
+
+# Load the SRD 5.2 monsters into the database (safe to run again)
+docker compose exec app node dist/scripts/seed-srd.js
 ```
 
 ### HTTPS over Tailscale
@@ -58,7 +61,9 @@ pnpm install
 docker compose up -d db                       # only the database
 # In .env use: DATABASE_URL=postgres://cozytavern:<pw>@localhost:5432/cozytavern
 # and temporarily add  ports: ["127.0.0.1:5432:5432"]  under the db service
-pnpm dev
+pnpm dev            # builds packages/*, then starts the server with hot reload
+pnpm test           # rules engine unit tests (Vitest)
+pnpm seed:srd       # seed SRD monsters into your local database
 ```
 
 ## Database migrations
@@ -73,10 +78,31 @@ pnpm dev
 apps/server/        Fastify API, Drizzle schema + migrations
   src/db/           schema.ts, client, migrator
   src/routes/       HTTP routes
+  src/scripts/      seed-srd (and later: backup, import/export)
   drizzle/          generated SQL migrations (committed)
+packages/rules/     5e rules engine: dice, checks, saves, attacks, damage,
+                    death saves, rests, leveling, grid distance, conditions
+packages/srd/       SRD 5.2 JSON data + loader
 docker/             Dockerfile(s)
 data/               generated assets (gitignored)
 ```
+
+## Rules engine
+
+All dice are rolled in code using `crypto.randomInt`. The LLM never decides a roll. It follows the SRD 5.2 rules:
+
+- A natural 20 or 1 has no special effect on ability checks or saving throws. On an attack roll, a natural 20 is a critical hit and a natural 1 is a miss.
+- A critical hit doubles the damage dice, not the modifiers.
+- Resistance halves damage (rounded down) and vulnerability doubles it.
+- Temporary HP absorbs damage first.
+- If the leftover damage is at least your maximum HP, you die instantly.
+- Taking damage while at 0 HP counts as a death save failure (two on a critical hit).
+- On a death save, a natural 20 brings you back with 1 HP and a natural 1 counts as two failures.
+- A long rest restores all HP and all Hit Point Dice, and removes 1 level of Exhaustion.
+- Each level of Exhaustion gives -2 on D20 Tests and -5 ft of speed.
+- Every grid square counts as 5 ft, including diagonals.
+
+`seededRng(seed)` makes rolls reproducible for tests and replayable scenarios.
 
 ## Roadmap
 
@@ -87,6 +113,8 @@ data/               generated assets (gitignored)
 5. Multiplayer
 
 ## Legal
+
+SRD data comes from [5e-bits/5e-database](https://github.com/5e-bits/5e-database) (MIT).
 
 This work includes material from the System Reference Document 5.2 ("SRD 5.2") by Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd. The SRD 5.2 is licensed under the Creative Commons Attribution 4.0 International License (https://creativecommons.org/licenses/by/4.0/legalcode).
 

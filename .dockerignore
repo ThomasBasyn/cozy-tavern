@@ -5,3 +5,4 @@ data
 music
 .env
 .git
+**/test
