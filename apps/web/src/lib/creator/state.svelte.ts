@@ -21,7 +21,15 @@ export interface Options {
   languages: { index: string; name: string; rare: boolean }[];
   tools: Opt[];
   spells: { index: string; name: string; level: number; school: string; classes: string[]; castingTime: string; range: string; components: string[]; duration: string; concentration: boolean; ritual: boolean; description: string }[];
-  items: { index: string; name: string; categories: string[]; costCp: number; weight: number | null; bundle: number; armor?: { base: number; dexBonus: boolean; maxBonus: number | null }; weapon?: { damage: string | null; damageType: string | null; properties: string[]; mastery: string | null } }[];
+  items: {
+    index: string; name: string; categories: string[]; costCp: number; weight: number | null; bundle: number;
+    armor?: { base: number; dexBonus: boolean; maxBonus: number | null; stealthDisadvantage: boolean; strMin: number; don: string | null; doff: string | null };
+    weapon?: { damage: string | null; damageType: string | null; twoHanded: string | null; properties: string[]; mastery: string | null; range: { normal: number; long?: number } | null };
+    contents?: { index: string; qty: number }[]; description?: string;
+    tool?: { ability: string | null; utilize: { name: string; dc: number | null; ability: string | null }[]; craft: string[] };
+  }[];
+  weaponProperties: { index: string; name: string; description: string }[];
+  masteries: { index: string; name: string; description: string }[];
   invocations: { index: string; name: string; minLevel: number; description: string }[];
   alignments: string[];
   abilities: Ab[];

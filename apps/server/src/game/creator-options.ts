@@ -86,10 +86,14 @@ export interface CreatorOptions {
     /** Equipment packs: what's inside (unpacked when a hero is created). */
     contents?: { index: string; qty: number }[];
     description?: string;
-    armor?: { base: number; dexBonus: boolean; maxBonus: number | null; stealthDisadvantage: boolean; strMin: number };
+    /** Tools: ability used, what you can do with it, what you can craft. */
+    tool?: { ability: string | null; utilize: { name: string; dc: number | null; ability: string | null }[]; craft: string[] };
+    armor?: { base: number; dexBonus: boolean; maxBonus: number | null; stealthDisadvantage: boolean; strMin: number; don: string | null; doff: string | null };
     weapon?: { damage: string | null; damageType: string | null; twoHanded: string | null; properties: string[]; mastery: string | null; range: { normal: number; long?: number } | null };
   }[];
   invocations: { index: string; name: string; minLevel: number; description: string }[];
+  weaponProperties: { index: string; name: string; description: string }[];
+  masteries: { index: string; name: string; description: string }[];
   alignments: string[];
   abilities: string[];
 }
@@ -344,10 +348,18 @@ export function creatorOptions(): CreatorOptions {
     };
     if (Array.isArray(e.contents)) item.contents = e.contents.map((c: any) => ({ index: c.item.index, qty: c.quantity ?? 1 }));
     if (e.description) item.description = cleanText(Array.isArray(e.description) ? e.description.join("\n") : String(e.description));
+    if (e.ability || e.utilize || e.craft) {
+      item.tool = {
+        ability: e.ability?.index ?? null,
+        utilize: (e.utilize ?? []).map((u: any) => ({ name: u.name, dc: u.dc?.dc_value ?? null, ability: u.dc?.dc_type?.index ?? null })),
+        craft: (e.craft ?? []).map((c: any) => c.name),
+      };
+    }
     if (e.armor_class) {
       item.armor = {
         base: e.armor_class.base, dexBonus: !!e.armor_class.dex_bonus, maxBonus: e.armor_class.max_bonus ?? null,
         stealthDisadvantage: !!e.stealth_disadvantage, strMin: e.str_minimum ?? 0,
+        don: e.don_time ?? null, doff: e.doff_time ?? null,
       };
     }
     if (e.damage || cats.includes("weapons")) {
@@ -380,6 +392,8 @@ export function creatorOptions(): CreatorOptions {
     })).sort((a, b) => a.level - b.level || a.name.localeCompare(b.name)),
     items,
     invocations: INVOCATIONS,
+    weaponProperties: (srd.weaponProperties() as any[]).map((p) => ({ index: p.index, name: p.name, description: cleanText(p.description ?? "") })),
+    masteries: (srd.weaponMasteries() as any[]).map((p) => ({ index: p.index, name: p.name, description: cleanText(p.description ?? "") })),
     alignments: ["Lawful Good", "Neutral Good", "Chaotic Good", "Lawful Neutral", "True Neutral", "Chaotic Neutral", "Lawful Evil", "Neutral Evil", "Chaotic Evil", "Unaligned"],
     abilities: ["str", "dex", "con", "int", "wis", "cha"],
   };

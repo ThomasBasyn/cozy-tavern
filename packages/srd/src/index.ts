@@ -98,6 +98,8 @@ export const feats = () => load<Ref & Record<string, unknown>>("Feats");
 export const traits = () => load<Ref & Record<string, unknown>>("Traits");
 export const features = () => load<Ref & Record<string, unknown>>("Features");
 export const proficiencies = () => load<Ref & { type: string } & Record<string, unknown>>("Proficiencies");
+export const weaponProperties = () => load<Ref & { description?: string }>("Weapon-Properties");
+export const weaponMasteries = () => load<Ref & { description?: string }>("Weapon-Mastery-Properties");
 export const languages = () => load<Ref & { is_rare?: boolean } & Record<string, unknown>>("Languages");
 
 export function getMonster(index: string): SrdMonster | undefined {
