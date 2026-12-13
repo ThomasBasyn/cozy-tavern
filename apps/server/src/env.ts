@@ -4,7 +4,7 @@ const hex32 = z.string().regex(/^[0-9a-f]{64}$/i, "must be 32 bytes as hex (open
 
 const schema = z.object({
   NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
-  PORT: z.coerce.number().int().default(3310),
+  PORT: z.coerce.number().int().default(3320),
   DATABASE_URL: z.string().url(),
   APP_URL: z.string().url().optional(),
   SESSION_SECRET: z.string().min(32, "use openssl rand -hex 32"),

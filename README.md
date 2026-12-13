@@ -39,13 +39,13 @@ mkdir -p data && sudo chown -R 1000:1000 data
 
 docker compose up -d --build
 docker compose logs -f app        # wait for "Migrations up to date."
-curl http://127.0.0.1:3310/api/health
+curl http://127.0.0.1:3320/api/health
 ```
 
 ### HTTPS over Tailscale
 
 ```bash
-sudo tailscale serve --bg 3310
+sudo tailscale serve --bg 3320
 tailscale serve status            # shows https://<host>.<tailnet>.ts.net
 ```
 
