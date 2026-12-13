@@ -1,6 +1,8 @@
 # ---- build ----
 FROM node:22-alpine AS build
 WORKDIR /app
+# CI=true: pnpm must not ask for confirmation (there is no TTY in docker build)
+ENV CI=true
 RUN corepack enable
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json ./
 COPY apps/server/package.json apps/server/
