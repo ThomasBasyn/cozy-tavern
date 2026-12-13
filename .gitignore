@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.env
+data/
+music/
+*.log
+.DS_Store
+.vscode/*
+!.vscode/extensions.json
