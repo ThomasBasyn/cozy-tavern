@@ -16,6 +16,8 @@
 
   function optLabel(e: EquipOption) { return e.items.length ? `Option ${e.label}` : `Option ${e.label}: gold only`; }
   function buy(idx: string) {
+    const item = o.items.find((x) => x.index === idx);
+    if (!item || item.costCp > goldLeft) return;
     const p = b.equipment.purchases.find((x: { index: string }) => x.index === idx);
     if (p) p.qty += 1; else creator.build.equipment.purchases = [...b.equipment.purchases, { index: idx, qty: 1 }];
     creator.touch();
@@ -67,14 +69,14 @@
   <div class="bought">
     {#each b.equipment.purchases as p (p.index)}
       {@const it = o.items.find((x) => x.index === p.index)}
-      <span class="tag">{p.qty}× {it?.name}{it && it.bundle > 1 ? ` (${it.bundle})` : ""} <span class="faint">{it ? coins(it.costCp * p.qty) : ""}</span> <button class="ghost xs" onclick={() => unbuy(p.index)}>−</button><button class="ghost xs" onclick={() => buy(p.index)}>+</button></span>
+      <span class="tag">{p.qty}× {it?.name}{it && it.bundle > 1 ? ` (${it.bundle})` : ""} <span class="faint">{it ? coins(it.costCp * p.qty) : ""}</span> <button class="ghost xs" onclick={() => unbuy(p.index)}>−</button><button class="ghost xs" disabled={!it || it.costCp > goldLeft} title={it && it.costCp > goldLeft ? "Not enough gold" : ""} onclick={() => buy(p.index)}>+</button></span>
     {/each}
   </div>
 {/if}
 <div class="shop">
   {#each shop.slice(0, 60) as i (i.index)}
     <div class="item">
-      <span>{i.name}{i.bundle > 1 ? ` (${i.bundle})` : ""} <small class="faint">{i.weapon?.damage ? `${i.weapon.damage} ${i.weapon.damageType ?? ""}` : ""}{i.armor ? `AC ${i.armor.base}${i.armor.dexBonus ? (i.armor.maxBonus ? ` + DEX (max ${i.armor.maxBonus})` : " + DEX") : ""}` : ""}</small></span>
+      <span>{i.name}{i.bundle > 1 ? ` (${i.bundle})` : ""} <small class="faint">{i.weapon?.damage ? `${i.weapon.damage} ${i.weapon.damageType ?? ""}` : ""}{i.armor ? (i.categories.includes("shields") ? `+${i.armor.base} AC` : `AC ${i.armor.base}${i.armor.dexBonus ? (i.armor.maxBonus ? ` + DEX mod (at most +${i.armor.maxBonus})` : " + DEX mod") : ""}`) : ""}</small></span>
       <span class="num">{coins(i.costCp)}</span>
       <button class="ghost xs" disabled={i.costCp > goldLeft} onclick={() => buy(i.index)}>Buy</button>
     </div>
