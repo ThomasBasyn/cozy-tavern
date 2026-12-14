@@ -24,6 +24,23 @@ import { deriveHeroSheet, type HeroState, type InvItem } from "./hero.js";
 import { DM_TOOLS, finishSchema, foesLine, runTool, srdItemIndex, type FinishPayload, type Foe, type RollEvent, type ToolContext } from "./dm-tools.js";
 import { formatSpec, guessTraits, pickVoice, segmentNarration } from "../ai/voice.js";
 import { canonText, createLocation, findLocationByName, generateLocation, linkPlaces, locationCanon, parseJsonLoose, recordWorldEvent } from "./world.js";
+import { addToFight, combatView, encounterOf, finishFight, refreshHero, resolveDying, saveFight, tokensOf } from "./combat/service.js";
+import { advance, all, current, say, syncHeroOut, up, type Env } from "./combat/engine.js";
+import type { Encounter } from "./combat/types.js";
+
+/** Tools the DM can't use while a fight runs on the board (the board does these). */
+const FIGHT_LOCKED = new Set(["hero_attack", "enemy_attack", "damage_foe", "cast_spell", "death_save", "move_hero", "enter_location"]);
+
+function fightBlock(enc: Encounter): string {
+  const cur = current(enc);
+  const h = enc.cs.hero!;
+  const ft = (c: { x: number; y: number }) => Math.max(Math.abs(c.x - h.x), Math.abs(c.y - h.y)) * 5;
+  const people = all(enc).filter((c) => c.kind !== "hero" && !c.fled && !(c.dead && c.kind === "foe"))
+    .map((c) => `${c.name} (${c.side === "foe" ? "enemy" : "ally"}, ${c.down ? "down" : c.hp <= c.hpMax / 3 ? "badly hurt" : c.hp < c.hpMax ? "hurt" : "unhurt"}${c.conditions.length ? `, ${[...new Set(c.conditions.map((k) => k.name))].join(", ")}` : ""}, ${ft(c)} ft away)`);
+  return `A FIGHT IS RUNNING ON THE BATTLE MAP (round ${enc.round}, ${cur?.id === "hero" ? "the hero's turn" : `${cur?.name ?? "someone"}'s turn`}).
+Hero: ${h.hp}/${h.hpMax} HP. Others: ${people.join("; ") || "none"}.
+The map's rules engine handles ALL attacks, spells, movement, enemy turns and damage; the player does those with the buttons on the map. In this turn the player is talking or trying something else: answer in a few sentences. Improvised stunts (shove, trip, disarm, trick, intimidate) use roll_check and cost the hero's action. Don't narrate enemy attacks or damage and don't invent hits. If the enemies surrender, a truce is made or everyone flees for good, call end_fight. Enemies joining the fight: add_foes.`;
+}
 
 export type Emit = (event: string, data: unknown) => void;
 
@@ -35,6 +52,13 @@ const SUMMARY_EVERY = 10;
 
 const busy = new Set<string>();
 export const isBusy = (campaignId: string) => busy.has(campaignId);
+/** Take the campaign's lock (one thing at a time: a DM turn or a fight action). */
+export function tryLock(campaignId: string): boolean {
+  if (busy.has(campaignId)) return false;
+  busy.add(campaignId);
+  return true;
+}
+export function unlock(campaignId: string) { busy.delete(campaignId); }
 
 /* ------------------------------------------------------------- loading */
 
@@ -49,7 +73,7 @@ export async function loadPlay(campaignId: string) {
   return { campaign: c, link: link!, hero, build, state };
 }
 
-async function currentSession(campaignId: string, number: number) {
+export async function currentSession(campaignId: string, number: number) {
   const [s] = await db.select().from(gameSessions).where(and(eq(gameSessions.campaignId, campaignId), eq(gameSessions.number, number)));
   if (s) return s;
   const [created] = await db.insert(gameSessions).values({ campaignId, number }).onConflictDoNothing().returning();
@@ -75,14 +99,14 @@ CANON (very important)
 - Already-visited places keep their description: returning to a place shows it as it was, plus logged changes. To go back somewhere, use the exit that leads there (see "-> place" in the exits), or new_place with that place's exact name.
 
 COMBAT AND RESOURCES
-- Fights: lookup_monster for SRD creatures, add_foes so HP is tracked, then hero_attack / enemy_attack / damage_foe. Enemies use their real stat blocks. Call end_fight when it's over.
+- Fights: the moment a fight breaks out, call add_foes (SRD creature names when they fit; the exact name for people already in the scene who turn hostile). The fight is then played on the battle map by the rules engine: initiative, movement, attacks, spells and enemy turns. You narrate what it reports, never other results. Only when add_foes says there is no map, run the fight yourself with hero_attack / enemy_attack / damage_foe and end_fight. Enemies use their real stat blocks (lookup_monster).
 - HP, spell slots, coins and items are tracked in code: use the tools (cast_spell, heal_hero, rest, finish_turn items/coins). Don't let the hero use what they don't have.
 - At 0 HP the hero is dying: call death_save at the start of each of their turns until stable, healed or dead. Death is possible.
 
 EVERY TURN
 - Use tools as needed, write your narration, then call finish_turn exactly once as the very last step, with a one-sentence summary and every change (new NPCs, NPC attitude/memories, quests, important facts, items, coins in copper, XP).`;
 
-const RATING: Record<string, string> = {
+export const RATING: Record<string, string> = {
   cozy: "CONTENT: cozy. No gore, no cruelty, no sexual content; danger and sadness are fine but gentle.",
   standard: "CONTENT: standard fantasy adventure (like a PG-13 film). Violence without lingering gore; no sexual content.",
   mature: "CONTENT: mature. Dark themes and graphic violence are allowed when the story calls for it; sexual content stays off-screen.",
@@ -259,9 +283,16 @@ export async function playTurn(campaignId: string, userId: string, input: TurnIn
       if (!c.currentLocationId) await genesis(play, emit);
     }
 
-    const foes: Foe[] = structuredClone(c.scene?.foes ?? []);
+    // a fight on the board (only where the hero is)
+    let enc: Encounter | null = encounterOf(c);
+    if (enc && enc.locationId !== c.currentLocationId) enc = null;
+    const fightBefore = !!enc;
+    let fightEnv: Env | null = null;
+    let fightBoardId: string | null = null;
+    const foes: Foe[] = enc ? [] : structuredClone(c.scene?.foes ?? []);
     let locationId = c.currentLocationId;
     const ctxData = await buildContext(play, locationId, foes, input.kind === "start" ? "" : input.text);
+    if (enc) refreshHero(enc, play, ctxData.sheet);
     const history = input.kind === "start" ? [] : await recentHistory(c.id);
     const playerText = input.kind === "start"
       ? "[The adventure begins. Set the opening scene from the OPENING SITUATION in the world notes and the canon location. Introduce the hero in that place, give a reason to act, and end at a moment of choice.]"
@@ -270,6 +301,7 @@ export async function playTurn(campaignId: string, userId: string, input: TurnIn
     const messages: ChatMessage[] = [
       { role: "system", content: ctxData.system },
       { role: "system", content: ctxData.state },
+      ...(enc ? [{ role: "system" as const, content: fightBlock(enc) }] : []),
       ...history,
       { role: "user", content: playerText },
     ];
@@ -278,6 +310,38 @@ export async function playTurn(campaignId: string, userId: string, input: TurnIn
     const locationsEntered: string[] = [];
     const toolCtx: ToolContext = {
       foes, build: play.build, sheet: ctxData.sheet, state: play.state, rolls: rollEvents, emit,
+      combat: {
+        addFoes: async (specs, surprise) => {
+          if (!locationId) return null;
+          if (enc && enc.locationId !== locationId) enc = null;
+          const startedNow = !enc;
+          const r = await addToFight(play, ctxData.sheet, locationId, enc, { specs, surprised: surprise }).catch((e) => ({ error: (e as Error).message }));
+          if ("error" in r) return null;
+          enc = r.enc; fightEnv = r.env; fightBoardId = r.b.id;
+          const from = startedNow ? 0 : enc.log.length - 1;
+          if (startedNow) advance(r.env, enc);
+          syncHeroOut(enc, play.state);
+          const fresh = enc.log.slice(from);
+          for (const l of fresh) for (const ev of l.rolls) { rollEvents.push(ev); emit("roll", ev); }
+          emit("combat", { combat: combatView(r.env, enc, play, ctxData.sheet), tokens: tokensOf(enc, r.env, null) });
+          emit("hero", { hp: play.state.hp, tempHp: play.state.tempHp, dead: !!play.state.dead });
+          await saveFight(c.id, play, enc, r.env, r.b.id, 0);
+          emit("board", { fight: true });
+          if (!startedNow) return `Joined the fight: ${fresh.map((l) => l.text).join(" ")} They act on their turn; don't narrate their attacks.`;
+          const h = enc.cs.hero!;
+          const after = fresh.slice(1).filter((l) => !/^Round \d+\.$/.test(l.text)).map((l) => `- ${l.text}`);
+          return `A FIGHT STARTS ON THE BATTLE MAP. ${fresh[0]?.text ?? ""}
+${after.length ? `Before the hero can act:\n${after.join("\n")}` : "The hero acts first."}
+${enc.status !== "active" ? `The fight is already over (${enc.status}).` : up(h) ? "Now it is the hero's turn: they act on the map." : "The hero is down."}
+Narrate how the fight breaks out and exactly these results (no other hits, misses or damage). Then STOP at the moment the hero acts: the player plays their turn on the map. Don't call attack tools.`;
+        },
+        end: async () => {
+          if (!enc || enc.status !== "active") return null;
+          enc.status = "ended";
+          say(enc, null, "The fight ends.");
+          return "The fight is over. If the hero overcame the enemies, award XP in finish_turn.";
+        },
+      },
       moveHero: async (target) => {
         if (!locationId) return "No map here.";
         const b = await boardFor(locationId);
@@ -346,8 +410,8 @@ export async function playTurn(campaignId: string, userId: string, input: TurnIn
     let finish: FinishPayload | null = null;
     let lastModel = "";
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-      // after finish_turn was called, no more tools
-      const tools = finish ? undefined : DM_TOOLS;
+      // after finish_turn was called, no more tools; in a fight the board does the fighting
+      const tools = finish ? undefined : enc && (enc as Encounter).status === "active" ? DM_TOOLS.filter((t) => !FIGHT_LOCKED.has(t.function.name)) : DM_TOOLS;
       let roundText = "";
       let started = false;
       const res = await chatStream({ task: "dm", campaignId: c.id, messages, tools }, (delta) => {
@@ -380,6 +444,13 @@ export async function playTurn(campaignId: string, userId: string, input: TurnIn
     }
     if (!finish) finish = await extractState(c.id, playerText, narration, rollEvents);
 
+    // in a fight, a stunt on the hero's own turn costs their action
+    const fight = enc as Encounter | null;
+    if (fight && fightBefore && fight.status === "active" && current(fight)?.id === "hero" && rollEvents.some((r) => r.kind === "check")) {
+      fight.budget.action = false;
+      fight.heroDid.push(`tried: ${input.text.slice(0, 80)}`);
+    }
+
     /* ---------------------------------------------- persist everything */
     const applied = await db.transaction(async (tx) => {
       let playerTurnId: string | null = null;
@@ -405,14 +476,34 @@ export async function playTurn(campaignId: string, userId: string, input: TurnIn
     });
 
     const changes = await applyFinish(play, finish, locationId, session.number, applied.dmTurnId);
+    if (fight) {
+      if (fight.status === "lost") {
+        // fallen with nobody to help: the death saves decide
+        const d = resolveDying(fight);
+        syncHeroOut(fight, play.state);
+        if (d.rolls.length) {
+          await db.insert(rolls).values(d.rolls.map((r) => ({ id: r.id, campaignId: c.id, turnId: applied.dmTurnId, rollerType: "pc" as const, rollerId: play.link.id, kind: r.kind, label: r.label, formula: r.formula, dice: r.dice, modifier: r.modifier, total: r.total, dc: r.dc ?? null, success: r.success ?? null, advantage: "none" as const })));
+          for (const r of d.rolls) emit("roll", r);
+        }
+      }
+      if (fight.status !== "active") changes.lines.push(...await finishFight(play, fight, applied.dmTurnId));
+      // the DM told the start of the fight; the hero's own actions get told at the end of the round
+      if (!fightBefore) { fight.narratedTo = fight.log.length; fight.heroDid = []; }
+    }
     const known = await db.select({ id: npcs.id, name: npcs.name }).from(npcs).where(eq(npcs.campaignId, c.id));
     const voice = segmentNarration(narration, known, finish.dialogue);
     await db.update(turns).set({ stateDelta: { summary: finish.summary, model: lastModel, rolls: rollEvents.map((r) => r.id), finish: finish as unknown as Record<string, unknown>, changes: changes.lines, voice } }).where(eq(turns.id, applied.dmTurnId));
     const minute = c.inGameTime.minute + (finish.minutes_passed ?? 0);
     await db.update(campaigns).set({
-      currentLocationId: locationId, lastPlayedAt: new Date(), scene: { foes: foes.some((f) => !f.down) ? foes : [] },
+      currentLocationId: locationId, lastPlayedAt: new Date(),
+      ...(fight ? {} : { scene: { foes: foes.some((f) => !f.down) ? foes : [] } }),
       inGameTime: { day: c.inGameTime.day + Math.floor(minute / 1440), minute: minute % 1440 },
     }).where(eq(campaigns.id, c.id));
+    if (fight) {
+      // story damage/healing (damage_hero, heal_hero) goes into the fight too
+      refreshHero(fight, play, deriveHeroSheet(play.build, play.state));
+      await saveFight(c.id, play, fight, fightEnv, fightBoardId, fight.status === "active" ? c.scene?.movedFt ?? 0 : 0);
+    }
     await saveHero(play);
     if (locationId && locationId !== c.currentLocationId) {
       syncTokens(c.id, locationId, { arrivedVia, foes }).catch((e) => console.warn("token sync failed:", (e as Error).message));
@@ -610,7 +701,7 @@ export function fmtCoins(cp: number): string {
   return [gp && `${gp} gp`, sp && `${sp} sp`, c && `${c} cp`].filter(Boolean).join(" ") || "0 cp";
 }
 
-async function saveHero(play: NonNullable<Awaited<ReturnType<typeof loadPlay>>>) {
+export async function saveHero(play: NonNullable<Awaited<ReturnType<typeof loadPlay>>>) {
   const s = play.state;
   await db.update(characters).set({ state: s as unknown as Record<string, unknown>, updatedAt: new Date() }).where(eq(characters.id, play.hero.id));
   const sheet = deriveHeroSheet(play.build, s);

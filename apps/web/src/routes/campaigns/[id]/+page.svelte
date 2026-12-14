@@ -13,6 +13,7 @@
   import TablePanel from "#lib/campaign/TablePanel.svelte";
   import GearPanel from "#lib/campaign/GearPanel.svelte";
   import BoardPanel from "#lib/board/BoardPanel.svelte";
+  import type { CombatView, Token } from "#lib/board/types.ts";
   import { narrator } from "#lib/campaign/narrator.svelte.ts";
 
   const id = $derived(page.params.id!);
@@ -25,6 +26,8 @@
   let sheetOpen = $state(false); // side panel as a drawer (smaller screens)
   let mapMode = $state(false);   // phones: show the map instead of the story
   let boardTick = $state(0);     // bump to reload the board
+  let boardLive = $state<{ combat: CombatView | null; tokens: Token[] } | null>(null); // fight updates while streaming
+  let fightView = $state<CombatView | null>(null);
 
   let input = $state("");
   let ooc = $state(false);
@@ -103,6 +106,7 @@
         else if (ev === "foes" && c) c.foes = (d as CampaignView["foes"]).filter((f) => !f.down);
         else if (ev === "location") moved = true;
         else if (ev === "board") boardTick++;
+        else if (ev === "combat") boardLive = d;
         else if (ev === "done") live.changes = d.changes?.lines ?? [];
         else if (ev === "error") { failed = true; error = d.error; }
       });
@@ -120,11 +124,43 @@
     }
     await Promise.all([loadTurns(), loadCampaign()]);
     live = null;
+    boardLive = null;
     boardTick++;
     if (moved && tab !== "scene" && window.innerWidth > 900) tab = "scene";
     toBottom(true);
     box?.focus();
     if (autoRead && kind !== "ooc") {
+      const last = [...turns].reverse().find((t) => t.kind === "dm");
+      if (last) narrator.play(id, last.id);
+    }
+  }
+
+  /** Fight requests that stream: the enemies act on the map, then the DM tells the round. */
+  async function streamFight(url: string, body: unknown = {}) {
+    if (busy) return;
+    narrator.unlock();
+    narrator.stop();
+    error = "";
+    live = { kind: "dm", text: "", rolls: [], status: "The enemies make their moves…", changes: [] };
+    toBottom(true);
+    try {
+      await postStream(url, body, (ev, d) => {
+        if (!live) return;
+        if (ev === "text") { live.text += d.text; live.status = ""; toBottom(); }
+        else if (ev === "roll") { live.rolls = [...live.rolls, d]; toBottom(); }
+        else if (ev === "hero" && c?.hero) Object.assign(c.hero.state, d);
+        else if (ev === "combat") boardLive = d;
+        else if (ev === "done") live.changes = d.changes?.lines ?? [];
+        else if (ev === "error") error = d.error;
+      });
+    } catch (e) {
+      error = (e as Error).message || "Connection lost.";
+    }
+    await Promise.all([loadTurns(), loadCampaign()]);
+    live = null;
+    boardLive = null;
+    toBottom(true);
+    if (autoRead) {
       const last = [...turns].reverse().find((t) => t.kind === "dm");
       if (last) narrator.play(id, last.id);
     }
@@ -225,6 +261,13 @@
           {:else}<span class="eq"><i></i><i></i><i></i></span><span>{narrator.loading ? "Finding the voices…" : narrator.speaker}</span><button class="ghost tiny" onclick={() => narrator.stop()}>Stop</button>{/if}
         </div>
       {/if}
+      {#if fightView && fightView.status === "active"}
+        <div class="fightbar" class:yours={fightView.yourTurn}>
+          <span>⚔ Fight · round {fightView.round} · {fightView.yourTurn ? "your turn: act on the map" : busy ? "the enemies act…" : "waiting…"}</span>
+          <button class="ghost tiny tomap" onclick={() => (mapMode = true)}>Open map</button>
+          <small>Typing here is talking or trying something special (a stunt costs your action).</small>
+        </div>
+      {/if}
       {#if c.started && c.status !== "finished"}
         <form class="composer" onsubmit={(e) => { e.preventDefault(); submit(); }}>
           {#if error}<p class="msg error err">{error} <button type="button" class="ghost tiny" onclick={() => (error = "")}>✕</button></p>{/if}
@@ -239,7 +282,13 @@
     </section>
 
     <section class="mapcol">
-      <BoardPanel campaignId={id} refresh={boardTick} onAction={act} />
+      <BoardPanel campaignId={id} refresh={boardTick} onAction={act} onStream={streamFight} live={boardLive} streaming={busy} onCombat={(v) => (fightView = v)} />
+      {#if mapMode && live && live.text}
+        <button class="maptale" onclick={() => (mapMode = false)}>
+          <small>DM</small>
+          <span>{live.text.length > 260 ? "…" + live.text.slice(-260) : live.text}</span>
+        </button>
+      {/if}
     </section>
 
     <aside class="side" class:open={sheetOpen}>
@@ -255,7 +304,7 @@
     </aside>
 
     <nav class="mobile-tabs">
-      <button class="maptoggle" class:on={mapMode} onclick={() => (mapMode = !mapMode)}>{mapMode ? "Story" : "Map"}</button>
+      <button class="maptoggle" class:on={mapMode} class:alert={!mapMode && !!fightView?.yourTurn} onclick={() => (mapMode = !mapMode)}>{mapMode ? "Story" : fightView ? "⚔ Map" : "Map"}</button>
       {#each TABS as [k, label] (k)}<button class="ghost" onclick={() => { tab = k; sheetOpen = true; }}>{label}</button>{/each}
     </nav>
     {#if sheetOpen}<div class="scrim" role="presentation" onclick={() => (sheetOpen = false)}></div>{/if}
@@ -270,7 +319,14 @@
     width: 100vw; position: relative; left: 50%; transform: translateX(-50%); max-width: 2400px; box-sizing: border-box;
   }
   /* the board is always there next to the story */
-  .mapcol { min-height: 0; min-width: 0; }
+  .mapcol { min-height: 0; min-width: 0; position: relative; }
+  .fightbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 0.6rem; padding: 0.4rem 0.9rem; border-top: 1px solid #c4553f66; background: #2a1510cc; color: #f0c8b8; font-size: 0.85rem; }
+  .fightbar.yours { background: #3a1c12; color: #ffe2c8; }
+  .fightbar small { flex-basis: 100%; color: var(--ink-faint); font-size: 0.72rem; }
+  .fightbar .tomap { display: none; margin-left: auto; }
+  .maptale { position: absolute; left: 12px; right: 12px; top: 96px; z-index: 20; display: flex; flex-direction: column; align-items: flex-start; gap: 0.15rem; text-align: left; background: rgba(24,17,12,0.95); border: 1px solid var(--gold-dim); border-radius: 12px; padding: 0.5rem 0.7rem; color: var(--ink); font-size: 0.9rem; line-height: 1.4; font-style: italic; box-shadow: 0 8px 24px #000a; }
+  .maptale small { font-family: var(--font-display); font-style: normal; font-size: 0.6rem; letter-spacing: 0.1em; color: var(--gold); }
+  .maptoggle.alert { background: #c4553f; color: #fff; animation: pulse 1.6s infinite; }
   .maptoggle { display: none; }
   .story { display: flex; flex-direction: column; min-height: 0; border: 1px solid var(--line); border-radius: 14px; background: #120d0a99; overflow: hidden; box-shadow: 0 -2px 0 var(--mood) inset, 0 0 40px color-mix(in srgb, var(--mood) 12%, transparent); transition: box-shadow 1s; }
   .bar-top { display: flex; align-items: center; gap: 0.7rem; padding: 0.55rem 0.9rem; border-bottom: 1px solid var(--line); background: #1e1712cc; }
@@ -366,6 +422,7 @@
     .play.mapmode .story { display: none; }
     .maptoggle { display: inline-flex; justify-content: center; padding: 0.4rem 0.2rem; font-size: 0.68rem; }
     .maptoggle.on { background: var(--gold); color: #2b1d0e; }
+    .fightbar .tomap { display: inline-flex; }
     .mobile-tabs { display: grid; grid-template-columns: repeat(6, 1fr); gap: 0.3rem; padding-top: 0.4rem; }
     .mobile-tabs button { justify-content: center; padding: 0.4rem 0.2rem; font-size: 0.68rem; }
     .side { position: fixed; left: 0; right: 0; top: auto; bottom: 0; width: auto; height: 78dvh; z-index: 40; border-radius: 16px 16px 0 0; transform: translateY(105%); transition: transform 0.25s ease; padding-bottom: env(safe-area-inset-bottom); }

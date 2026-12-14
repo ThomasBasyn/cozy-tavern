@@ -13,6 +13,9 @@ import {
   ancestry, boardFor, ensureParent, exploreFrom, heroMarkerOn, moveHero, moveSchema, scaleOfLocation, sensesOf, syncTokens,
   type BoardState, type TokenInfo,
 } from "../game/board.js";
+import { loadPlay, tryLock, unlock } from "../game/turn.js";
+import { combatView, encounterOf, fightEnv, refreshHero, saveFight, tokensOf } from "../game/combat/service.js";
+import { heroAct, syncHeroOut, up } from "../game/combat/engine.js";
 
 const uuid = z.string().uuid();
 const zooming = new Map<string, Promise<string | null>>();
@@ -44,7 +47,9 @@ export async function boardRoutes(app: FastifyInstance): Promise<void> {
     if (!loc) return reply.code(404).send({ error: "Place not found" });
 
     const heroHere = target === current;
-    let b = heroHere ? await boardFor(target).then((x) => (x ? syncTokens(c.id, target, { foes: c.scene?.foes ?? [] }) : null)) : await boardFor(target);
+    const enc = encounterOf(c);
+    const fighting = !!enc && heroHere && enc.locationId === target;
+    let b = heroHere && !fighting ? await boardFor(target).then((x) => (x ? syncTokens(c.id, target, { foes: c.scene?.foes ?? [] }) : null)) : await boardFor(target);
     if (!b) return { status: "drawing", location: { id: loc.id, name: loc.name } };
 
     const board = b.board;
@@ -61,9 +66,25 @@ export async function boardRoutes(app: FastifyInstance): Promise<void> {
     }
 
     // tokens: on the hero's board everyone in sight; elsewhere only where the hero is
-    const tokens: TokenInfo[] = [];
+    const tokens: (TokenInfo & Record<string, unknown>)[] = [];
     const chain = await ancestry(current);
-    if (heroHere) {
+    let combat: ReturnType<typeof combatView> | null = null;
+    if (fighting && enc) {
+      const play = await loadPlay(c.id);
+      const fe = play ? await fightEnv(play, sheet, target, enc) : null;
+      if (play && fe) {
+        refreshHero(enc, play, sheet);
+        combat = combatView(fe.env, enc, play, sheet);
+        tokens.push(...tokensOf(enc, fe.env, visible));
+        // bystanders who aren't in the fight
+        const others = Object.keys(st.tokens).filter((k) => k !== "hero" && !enc.cs[k] && uuid.safeParse(k).success);
+        const people = others.length ? await db.select({ id: npcs.id, name: npcs.name }).from(npcs).where(inArray(npcs.id, others)) : [];
+        for (const n of people) {
+          const s = st.tokens[n.id]!;
+          if (!visible || visible.has(idx(board, s.x, s.y))) tokens.push({ id: n.id, kind: "npc", name: n.name, x: s.x, y: s.y, side: "neutral" });
+        }
+      }
+    } else if (heroHere) {
       const ids = Object.keys(st.tokens).filter((k) => k !== "hero");
       const people = ids.length ? await db.select({ id: npcs.id, name: npcs.name, attitude: npcs.attitude, portrait: npcs.portraitAssetId, companion: npcs.isCompanion }).from(npcs).where(inArray(npcs.id, ids.filter((x) => uuid.safeParse(x).success))) : [];
       const foes = (c.scene?.foes ?? []).filter((f) => !f.down);
@@ -100,7 +121,10 @@ export async function boardRoutes(app: FastifyInstance): Promise<void> {
       parent,
       canZoomOut: !!parent || scale !== "world",
       links,
-      movement: { speedFt: sheet.speed, usedFt: c.scene?.movedFt ?? 0, inFight: (c.scene?.foes ?? []).some((f) => !f.down) },
+      movement: combat
+        ? { speedFt: combat.budget.speedFt, usedFt: combat.budget.movedFt, inFight: true }
+        : { speedFt: sheet.speed, usedFt: c.scene?.movedFt ?? 0, inFight: (c.scene?.foes ?? []).some((f) => !f.down) },
+      combat,
       busy: isBusy(c.id),
     };
   });
@@ -136,6 +160,28 @@ export async function boardRoutes(app: FastifyInstance): Promise<void> {
     if (isBusy(p.c.id)) return reply.code(409).send({ error: "Wait until the DM has finished." });
     if (!p.c.currentLocationId) return reply.code(400).send({ error: "No map yet." });
     if (p.state.dead || p.state.hp <= 0) return reply.code(409).send({ error: "Your hero can't move right now." });
+    // in a fight, moving is part of your turn (opportunity attacks and all)
+    const enc = encounterOf(p.c);
+    if (enc && enc.locationId === p.c.currentLocationId) {
+      if (!tryLock(p.c.id)) return reply.code(409).send({ error: "Wait a moment." });
+      try {
+        const play = await loadPlay(p.c.id);
+        const fe = play ? await fightEnv(play, p.sheet, enc.locationId, enc) : null;
+        if (!play || !fe) return reply.code(400).send({ error: "No map yet." });
+        refreshHero(enc, play, p.sheet);
+        const err = heroAct(fe.env, enc, { type: "move", x: body.data.x, y: body.data.y });
+        if (err) return reply.code(400).send({ error: err });
+        syncHeroOut(enc, play.state);
+        await db.update(characters).set({ state: play.state as unknown as Record<string, unknown> }).where(eq(characters.id, play.hero.id));
+        await saveFight(p.c.id, play, enc, fe.env, fe.b.id, 0);
+        const [row] = await db.select().from(boards).where(eq(boards.id, fe.b.id));
+        return {
+          ok: true, path: [], usedFt: enc.budget.movedFt, speedFt: enc.budget.speedFt,
+          explored: (row?.currentGrid as unknown as BoardState | undefined)?.explored ?? "",
+          combat: combatView(fe.env, enc, play, p.sheet), ended: enc.status !== "active" || !up(enc.cs.hero!),
+        };
+      } finally { unlock(p.c.id); }
+    }
     const used = p.c.scene?.movedFt ?? 0;
     const budget = Math.max(0, p.sheet.speed - used);
     const r = await moveHero(p.c.id, p.c.currentLocationId, body.data, budget, sensesOf(p.sheet, p.state));

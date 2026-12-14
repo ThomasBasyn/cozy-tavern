@@ -33,4 +33,12 @@ Decisions (14 Dec 2026):
    - iPhone: a Map / Story switch.
 
 Status: 1-4 built (vision, movement, a canon board per place, zoom levels).
-Next: 5 (full combat on the board).
+
+Combat decisions (14 Dec 2026):
+   - Enemies: tactics in code, the DM narrates (cheap and fast).
+   - Rhythm: the DM narrates once per round, after the enemies have acted.
+   - Allies (companions): played by code, like the enemies.
+   - Extras: spell areas on the board, conditions with icons, starting a fight
+     from the map, a fight log with every roll.
+
+Status: 5 built (full fights on the board). See "Fights on the board" in the README.

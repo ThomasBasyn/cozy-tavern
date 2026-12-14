@@ -191,6 +191,21 @@ The map is always next to the story (on a phone: the **Map** button). Every plac
 - **Tap things:** a person (talk/attack), an exit (go through), a building (go there / look inside), a place on the region map (travel / zoom in). The action lands in your text box.
 - **How it's made:** the AI describes the place in shapes (rooms, buildings, roads, rivers, props), `packages/board` turns that into squares and repairs it (everything reachable, exits on walkable squares), with a fallback generator if the AI answer is unusable. The web app paints it per pixel: grass, dirt, cobbles, planks, flagstones, water with shorelines, roofs, trees and 60+ kinds of props, all original artwork in code.
 
+## Fights on the board
+
+A fight is played on the map by the rules engine (`apps/server/src/game/combat/`), the DM only narrates.
+
+- **Starting a fight:** the DM calls `add_foes` when a fight breaks out (SRD stat blocks, people already in the scene keep their place), or you tap someone on the map and pick **Attack…** (they are caught off guard: initiative with disadvantage). Companions travelling with you fight on your side.
+- **Initiative and turns:** everyone rolls initiative, the turn order is shown on top of the map. Enemies and allies play their turns in code, step by step on the map, then the DM tells the whole round in one go (one AI call per round).
+- **Your turn:** action, bonus action, reaction and movement, like the real rules. The bar at the bottom has Attack, Spells, Dash, Dodge, Disengage, Hide, Help, potions (bonus action), class features (Second Wind, Rage, Action Surge, Martial Arts, Cunning Action, Divine Smite on a hit), Break free, Flee, Yield and End turn. Typing in the story box during a fight is for talking or an improvised stunt, which costs your action.
+- **Attacks:** reach and range (long range gives disadvantage), line of sight, cover (+2 or +5 AC behind low walls, furniture or other creatures, none through walls), advantage and disadvantage (prone, restrained, unseen attacker, ranged with an enemy next to you, Dodge, Help, Pack Tactics), critical hits, resistances, Extra Attack, two-weapon fighting, Sneak Attack, Rage damage, Hunter's Mark and Hex.
+- **Opportunity attacks:** leaving an enemy's reach provokes one (unless you Disengage), for you and for them. Yours are made for you with your best melee weapon.
+- **Spells:** read from the SRD text: spell attacks (also several rays), saves with areas (sphere, cone, cube, line, emanation) shown on the map before you cast, friends caught in the area too, healing, Magic Missile, Bless, Shield of Faith, conditions like Hold Person or Sleep with repeat saves, concentration (broken by damage on a failed Con save), upcasting, one slot spell per turn. Other spells are cast (slot and action spent) and the DM tells what they do.
+- **Conditions:** prone, grappled, restrained, paralyzed, frightened and the rest work as in the rules and show as icons on the tokens.
+- **Enemy tactics:** archers keep their distance and look for a clear shot, brutes close in and focus on someone who is hurt, creatures with Pack Tactics gang up, hurt enemies may flee (goblins slip away with Nimble Escape), undead don't. Special attacks with a save (webs, poison) and recharge are used.
+- **Endings:** you win (XP from the monsters' challenge rating in XP campaigns), flee from an exit or the map's edge, yield, or fall. With nobody left to help, your death saves are rolled out: you end up stable or dead. People who die in a fight die in the story too.
+- **Log:** 📜 Log shows every roll of the fight. The rolls of each round also appear in the story.
+
 ## AI calls and costs
 
 Every AI call goes through `apps/server/src/ai/openrouter.ts`:
@@ -223,7 +238,7 @@ All dice are rolled in code using `crypto.randomInt`. The LLM never decides a ro
 ## Roadmap
 
 1. **MVP** (done): character creation, AI DM chat, rules engine, persistent locations, cost tracking (steps 1a–1e)
-2. Full combat on the board (initiative, actions, reach and line of sight in code). Done so far: level up, long-term memory, the board with fog of war and zoom levels
+2. Done: level up, long-term memory, the board with fog of war and zoom levels, full fights on the board
 3. Portraits and scene images (voice with Kokoro was pulled forward and is done)
 4. Multiple campaigns, companions, campaign packs, achievements, music
 5. Multiplayer

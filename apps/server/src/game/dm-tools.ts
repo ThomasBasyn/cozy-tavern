@@ -10,7 +10,8 @@ import {
 } from "@cozytavern/rules";
 import type { ToolDef } from "../ai/openrouter.js";
 import { creatorOptions } from "./creator-options.js";
-import { monsters } from "@cozytavern/srd";
+import type { monsters } from "@cozytavern/srd";
+import { findMonster } from "./combat/stats.js";
 import type { Build, Sheet } from "./character.js";
 import type { HeroState } from "./hero.js";
 
@@ -54,16 +55,17 @@ export const DM_TOOLS: ToolDef[] = [
   fn("lookup_monster", "Get the SRD stat block summary of a creature (AC, HP, attacks with bonuses and damage). Use it before running a fight with a standard creature.", {
     name: { type: "string", description: "Creature name, e.g. 'Goblin Warrior', 'Wolf', 'Bandit'." },
   }, ["name"]),
-  fn("add_foes", "Put enemies into the scene so their HP is tracked. Call when a fight starts (or new enemies join). Uses SRD stats when 'monster' matches.", {
+  fn("add_foes", "START A FIGHT (or add enemies to the running one). The fight is then played on the battle map: initiative, movement, attacks and enemy turns are all handled by the rules engine. Call it the moment a fight breaks out. For people already in the scene who turn hostile, use their exact name. Uses SRD stats when 'monster' matches.", {
     foes: { type: "array", items: { type: "object", properties: {
-      monster: { type: "string", description: "SRD creature name if it is one." }, name: { type: "string", description: "Display name, e.g. 'Goblin lookout'." },
+      monster: { type: "string", description: "SRD creature name if it is one (e.g. 'Bandit', 'Goblin Warrior', 'Wolf', 'Guard')." }, name: { type: "string", description: "Display name, e.g. 'Goblin lookout', or the exact name of an NPC who attacks." },
       count: { type: "integer", minimum: 1, maximum: 8 }, ac: { type: "integer", description: "Only for non-SRD foes." }, hp: { type: "integer", description: "Only for non-SRD foes." } },
       required: ["name"], additionalProperties: false } },
+    surprise: { type: "string", enum: ["none", "hero", "foes"], description: "Who is caught off guard (they roll initiative with disadvantage): 'hero' in an ambush, 'foes' when the hero strikes first unseen." },
   }, ["foes"]),
   fn("damage_foe", "Damage to a tracked foe from something other than hero_attack (spell, trap, ally). hero_attack already applies its damage.", {
     target: { type: "string" }, amount: { type: "integer", minimum: 0 },
   }, ["target", "amount"]),
-  fn("end_fight", "Clear the tracked foes when a fight is over (all defeated, fled or surrendered).", {}, []),
+  fn("end_fight", "End the fight when it stops through the story: enemies surrender, a truce is agreed, or everyone flees for good. (A fight won or lost on the map ends by itself.)", {}, []),
   fn("roll_dice", "Any other roll (random encounter, loot amount, NPC check). Not for the hero's own checks.", {
     formula: { type: "string" }, reason: { type: "string" },
   }, ["formula", "reason"]),
@@ -126,6 +128,11 @@ export interface ToolContext {
   emit: (event: string, data: unknown) => void;
   enterLocation: (args: { exit_label?: string; new_place?: { name?: string; kind?: string; hint: string } }) => Promise<string>;
   moveHero?: (target: string) => Promise<string>;
+  /** fights on the board: returns null when there's no map (then foes are only tracked) */
+  combat?: {
+    addFoes: (foes: { monster?: string; name: string; count?: number; ac?: number; hp?: number }[], surprise: "party" | "foes" | null) => Promise<string | null>;
+    end: () => Promise<string | null>;
+  };
 }
 
 const hpOf = (s: HeroState, max: number): HpState => ({
@@ -250,7 +257,7 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
       };
       if (args.kind === "long") {
         const r = longRest(base);
-        state.hp = r.hp; state.tempHp = 0; state.hitDiceUsed = 0; state.slotsUsed = {}; state.exhaustion = r.exhaustion;
+        state.hp = r.hp; state.tempHp = 0; state.hitDiceUsed = 0; state.slotsUsed = {}; state.exhaustion = r.exhaustion; state.featureUses = {};
         state.deathSaves = { successes: 0, failures: 0 }; state.stable = false;
         ctx.emit("hero", { hp: state.hp, hpMax: sheet.hp.max, slotsUsed: {} });
         return `Long rest complete: HP ${state.hp}/${sheet.hp.max}, all spell slots and hit dice restored${r.exhaustion < base.exhaustion ? ", 1 level of exhaustion removed" : ""}.`;
@@ -258,6 +265,13 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
       const r = shortRest(base, Number(args.hit_dice ?? 0), sheet.mods.con, cryptoRng);
       state.hp = r.state.hp; state.hitDiceUsed = r.state.hitDice.used;
       if (ctx.build.className === "warlock") state.slotsUsed = {};
+      // short rest: Action Surge comes back, one use of Second Wind and of Rage
+      if (state.featureUses) {
+        const u = { ...state.featureUses };
+        delete u["action-surge"];
+        for (const k of ["second-wind", "rage"]) if (u[k]) u[k] = Math.max(0, u[k]! - 1);
+        state.featureUses = u;
+      }
       for (const h of r.hitDieRolls) pushRoll(ctx, { kind: "heal", label: "Hit die", formula: `1d${sheet.hitDice.die}${sheet.mods.con >= 0 ? "+" : ""}${sheet.mods.con}`, dice: [h.roll], modifier: sheet.mods.con, total: h.healed });
       ctx.emit("hero", { hp: state.hp, hpMax: sheet.hp.max });
       return `Short rest: healed ${r.healed} with ${r.hitDieRolls.length} hit dice (${sheet.hitDice.count - (state.hitDiceUsed ?? 0)} left).${ctx.build.className === "warlock" ? " Pact Magic slots restored." : ""} ${hpLine(ctx)}.`;
@@ -268,6 +282,11 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
       return monsterSummary(m);
     }
     case "add_foes": {
+      if (ctx.combat) {
+        const surprise = args.surprise === "hero" ? "party" : args.surprise === "foes" ? "foes" : null;
+        const r = await ctx.combat.addFoes((args.foes ?? []) as never, surprise);
+        if (r) return r;
+      }
       const added: string[] = [];
       for (const f of (args.foes ?? []) as { monster?: string; name: string; count?: number; ac?: number; hp?: number }[]) {
         const m = f.monster ? findMonster(f.monster) : findMonster(f.name);
@@ -288,6 +307,10 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
       return hurtFoe(ctx, foe, Math.max(0, Number(args.amount) || 0));
     }
     case "end_fight": {
+      if (ctx.combat) {
+        const r = await ctx.combat.end();
+        if (r) return r;
+      }
       ctx.foes.splice(0, ctx.foes.length);
       ctx.emit("foes", ctx.foes);
       return "Fight over; foes cleared.";
@@ -311,14 +334,6 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
 }
 
 /* ---------------------------------------------------------------- foes */
-
-function findMonster(name: string) {
-  const n = name.trim().toLowerCase();
-  const all = monsters();
-  return all.find((m) => m.name.toLowerCase() === n || m.index === n.replace(/\s+/g, "-"))
-    ?? all.find((m) => m.name.toLowerCase() === `${n} warrior`)
-    ?? all.find((m) => n.length > 3 && m.name.toLowerCase().startsWith(n));
-}
 
 export function monsterSummary(m: ReturnType<typeof monsters>[number]): string {
   const actions = ((m as unknown as { actions?: { name: string; desc: string; attack_bonus?: number; damage?: { damage_dice?: string; damage_type?: { name: string } }[] }[] }).actions ?? [])

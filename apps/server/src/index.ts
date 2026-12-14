@@ -18,6 +18,7 @@ import { heroRoutes } from "./routes/heroes.js";
 import { campaignRoutes } from "./routes/campaigns.js";
 import { voiceRoutes } from "./routes/voice.js";
 import { boardRoutes } from "./routes/board.js";
+import { combatRoutes } from "./routes/combat.js";
 import { ensurePersonas } from "./game/personas.js";
 import { indexAllCampaigns } from "./ai/memory.js";
 import { ensureModelDefaults, AiError } from "./ai/openrouter.js";
@@ -54,6 +55,7 @@ async function main(): Promise<void> {
   await app.register(campaignRoutes);
   await app.register(voiceRoutes);
   await app.register(boardRoutes);
+  await app.register(combatRoutes);
 
   app.setErrorHandler((err, req, reply) => {
     if (err instanceof AiError) return reply.code(err.status).send({ error: err.message, code: err.code });

@@ -25,6 +25,8 @@ export interface HeroState {
   slotsUsed?: Record<string, number>;
   hitDiceUsed?: number;
   exhaustion?: number;
+  /** uses of limited class features (Second Wind, Rage, Action Surge) since the last rest */
+  featureUses?: Record<string, number>;
 }
 
 const opts = () => creatorOptions();

@@ -4,14 +4,15 @@
    * there (within your movement), tap a door, exit, building or place for what you can do there.
    * Zooming out/in between map levels (room → town → region → world) is done by the buttons.
    */
-  import { onMount, untrack } from "svelte";
-  import { idx, pathTo, reach, unpackBits, visibleSquares, cells, type Spot } from "@cozytavern/board";
+  import { onMount, untrack, type Snippet } from "svelte";
+  import { areaSquares, idx, pathTo, reach, unpackBits, visibleSquares, cells, type Spot } from "@cozytavern/board";
   import { paint, type Painted } from "./render.ts";
-  import { SCALE_LABEL, type BoardPayload, type Token } from "./types.ts";
+  import { COND_ICON, SCALE_LABEL, type BoardPayload, type Targeting, type Token } from "./types.ts";
 
   interface Action { label: string; run: () => void; primary?: boolean }
   let {
     data, onMove, onAction, onZoomOut, onZoomIn, onHome, zooming = false,
+    targeting = null, onTarget, onStartFight, onQuickAttack, hud,
   }: {
     data: BoardPayload;
     onMove: (to: Spot) => Promise<string | null>;
@@ -20,6 +21,15 @@
     onZoomIn: (locationId: string) => void;
     onHome: () => void;
     zooming?: boolean;
+    /** aiming an attack or a spell (fights) */
+    targeting?: Targeting | null;
+    onTarget?: (spot: Spot, token: Token | null) => void;
+    /** attack someone on the map (starts a fight) */
+    onStartFight?: (token: Token) => void;
+    /** in a fight: attack this enemy with your best weapon */
+    onQuickAttack?: (token: Token) => void;
+    /** the fight controls, drawn over the map */
+    hud?: Snippet;
   } = $props();
 
   let host = $state<HTMLDivElement | null>(null);
@@ -37,7 +47,9 @@
   const b = $derived(data.board);
   const big = $derived(b.scale === "region" || b.scale === "world");
   const hero = $derived(data.tokens.find((t) => t.kind === "hero") ?? null);
-  const budget = $derived(Math.max(0, data.movement.speedFt - data.movement.usedFt));
+  const fight = $derived(data.combat && data.combat.status === "active" ? data.combat : null);
+  // in a fight you only move on your own turn
+  const budget = $derived(fight && !fight.yourTurn ? 0 : Math.max(0, data.movement.speedFt - data.movement.usedFt));
   const local = $derived(data.heroHere && !big);
   const occupied = $derived(new Set(data.tokens.filter((t) => t.kind !== "hero").map((t) => idx(b, t.x, t.y))));
   const reachable = $derived(local && hero && budget > 0 ? reach(b, hero, budget, occupied).cost : new Map<number, number>());
@@ -62,7 +74,17 @@
     });
   });
   // redraw on any state change
-  $effect(() => { data; hover; selected; reachable; explored; schedule(); });
+  $effect(() => { data; hover; selected; reachable; explored; targeting; schedule(); });
+
+  /** Squares of the spell area being aimed (hover, or the picked point). */
+  const areaPreview = $derived.by(() => {
+    if (!targeting || targeting.mode !== "spell" || !targeting.spell.area || !hero) return null;
+    const a = targeting.spell.area;
+    const aim = targeting.point ?? hover ?? (a.shape === "emanation" ? hero : null);
+    if (!aim) return null;
+    return areaSquares(b, a, hero, aim);
+  });
+  const areaSet = $derived(areaPreview ? new Set(areaPreview.map((s) => idx(b, s.x, s.y))) : null);
 
   let raf = 0;
   function schedule() { if (!raf) raf = requestAnimationFrame(() => { raf = 0; draw(); }); }
@@ -135,13 +157,13 @@
     if (painted.light) ctx.drawImage(painted.light, 0, 0);
 
     // where you can walk this turn
-    if (local && reachable.size > 1) {
+    if (local && reachable.size > 1 && !targeting) {
       ctx.fillStyle = "rgba(240,214,138,0.13)";
       for (const [i] of reachable) { if (explored && !explored.has(i)) continue; ctx.fillRect((i % b.w) * T + 1, Math.floor(i / b.w) * T + 1, T - 2, T - 2); }
     }
 
     // path preview
-    if (local && hover && hero) {
+    if (local && hover && hero && !targeting) {
       const p = pathTo(b, hero, hover, budget, occupied);
       if (p && p.path.length) {
         ctx.strokeStyle = "rgba(255,230,150,0.9)"; ctx.lineWidth = 3; ctx.setLineDash([6, 6]);
@@ -152,6 +174,21 @@
         ctx.fillStyle = "rgba(20,12,4,0.8)"; ctx.fillRect((end.x + 0.5) * T - 20, (end.y) * T - 18, 40, 16);
         ctx.fillStyle = "#f0d68a"; ctx.font = "bold 11px 'EB Garamond', serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
         ctx.fillText(`${p.costFt} ft`, (end.x + 0.5) * T, end.y * T - 10);
+      }
+    }
+    // aiming: range of a spell, the area it would cover
+    if (targeting?.mode === "spell" && hero && local) {
+      const r = targeting.spell.area?.fromSelf ? 0 : Math.max(5, targeting.spell.rangeFt) / b.ftPerTile;
+      if (r > 0 && r < 60) {
+        ctx.strokeStyle = "rgba(140,190,255,0.55)"; ctx.lineWidth = 2; ctx.setLineDash([8, 6]);
+        ctx.strokeRect((hero.x - r) * T, (hero.y - r) * T, (2 * r + 1) * T, (2 * r + 1) * T);
+        ctx.setLineDash([]);
+      }
+      if (areaPreview) {
+        ctx.fillStyle = targeting.spell.kind === "heal" || targeting.spell.kind === "buff" ? "rgba(120,220,140,0.28)" : "rgba(255,120,40,0.32)";
+        for (const s of areaPreview) ctx.fillRect(s.x * T + 1, s.y * T + 1, T - 2, T - 2);
+        ctx.strokeStyle = "rgba(255,170,80,0.9)"; ctx.lineWidth = 1.5;
+        for (const s of areaPreview) ctx.strokeRect(s.x * T + 1.5, s.y * T + 1.5, T - 3, T - 3);
       }
     }
     if (hover) { ctx.strokeStyle = "rgba(255,240,200,0.75)"; ctx.lineWidth = 2; ctx.strokeRect(hover.x * T + 1, hover.y * T + 1, T - 2, T - 2); }
@@ -183,10 +220,40 @@
     ctx.fillText("N", size.w / 2, 2);
   }
 
+  /** Is this token a valid pick for what the player is aiming? */
+  function aimState(t: Token): "ok" | "no" | null {
+    if (!targeting) return null;
+    if (targeting.mode === "attack") { const v = targeting.valid.get(t.id); return v ? (v.ok ? "ok" : "no") : null; }
+    if (targeting.mode === "help" || targeting.mode === "martial-arts") return t.kind === "foe" && hero && Math.max(Math.abs(t.x - hero.x), Math.abs(t.y - hero.y)) <= 1 ? "ok" : t.kind === "foe" ? "no" : null;
+    if (targeting.mode === "spell") {
+      const sp = targeting.spell;
+      if (sp.area) return areaSet?.has(idx(b, t.x, t.y)) && !(sp.selective && t.side === "party") ? "ok" : null;
+      const friendly = sp.kind === "heal" || sp.kind === "buff";
+      if (friendly ? t.side !== "party" && t.kind !== "hero" : t.kind !== "foe") return null;
+      if (!hero) return null;
+      const d = Math.max(Math.abs(t.x - hero.x), Math.abs(t.y - hero.y)) * b.ftPerTile;
+      return t.kind === "hero" || d <= Math.max(5, sp.rangeFt) ? "ok" : "no";
+    }
+    return null;
+  }
+
   function drawToken(ctx: CanvasRenderingContext2D, t: Token, T: number) {
     const cx = (t.x + 0.5) * T, cy = (t.y + 0.5) * T, R = T * (big ? 0.7 : 0.42);
     const hue = [...t.name].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) % 360, 7);
-    const ring = t.kind === "hero" ? "#f0d68a" : t.kind === "foe" ? "#d0453a" : "#7fb36b";
+    const ring = t.kind === "hero" ? "#f0d68a" : t.kind === "foe" ? "#d0453a" : t.side === "party" ? "#6fc38a" : t.side === "neutral" ? "#8a9bb0" : "#7fb36b";
+    const aim = aimState(t);
+    if (t.current) {
+      ctx.strokeStyle = "rgba(255,236,170,0.95)"; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(cx, cy, R + 5, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = "#ffe9a8";
+      ctx.beginPath(); ctx.moveTo(cx, cy - R - 7); ctx.lineTo(cx - 6, cy - R - 15); ctx.lineTo(cx + 6, cy - R - 15); ctx.closePath(); ctx.fill();
+    }
+    if (aim === "ok") {
+      ctx.strokeStyle = "rgba(255,210,90,0.95)"; ctx.lineWidth = 3; ctx.setLineDash([5, 4]);
+      ctx.beginPath(); ctx.arc(cx, cy, R + 8, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+    }
+    ctx.save();
+    if (t.down || aim === "no") ctx.globalAlpha = 0.45;
     ctx.save();
     ctx.shadowColor = "rgba(0,0,0,0.6)"; ctx.shadowBlur = 8; ctx.shadowOffsetY = 3;
     ctx.fillStyle = ring; ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.fill();
@@ -207,8 +274,26 @@
       ctx.font = `600 ${Math.max(9, Math.round(T * 0.24))}px 'EB Garamond', serif`;
       ctx.lineWidth = 3; ctx.strokeStyle = "rgba(10,6,2,0.85)";
       const ny = cy + R + (t.hpMax && t.kind !== "npc" ? 15 : 9);
-      ctx.strokeText(t.name.split(" ")[0]!, cx, ny); ctx.fillStyle = "#f4ead4"; ctx.fillText(t.name.split(" ")[0]!, cx, ny);
+      // "Goblin 2" keeps its number so you can tell them apart
+      const label = /\s\d+$/.test(t.name) ? `${t.name.split(" ")[0]} ${t.name.match(/\d+$/)![0]}` : t.name.split(" ")[0]!;
+      ctx.strokeText(label, cx, ny); ctx.fillStyle = "#f4ead4"; ctx.fillText(label, cx, ny);
     }
+    if (t.down) {
+      ctx.strokeStyle = "#e8d6c0"; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.moveTo(cx - R * 0.5, cy - R * 0.5); ctx.lineTo(cx + R * 0.5, cy + R * 0.5); ctx.moveTo(cx + R * 0.5, cy - R * 0.5); ctx.lineTo(cx - R * 0.5, cy + R * 0.5); ctx.stroke();
+    }
+    ctx.restore();
+    // conditions as small badges around the top of the token
+    const conds = (t.conditions ?? []).filter((c) => COND_ICON[c]).slice(0, 4);
+    conds.forEach((c, i) => {
+      const a = -Math.PI / 2 + (i - (conds.length - 1) / 2) * 0.62 + (conds.length > 1 ? 0 : 0.7);
+      const bx = cx + Math.cos(a) * R * 1.05, by = cy + Math.sin(a) * R * 1.05;
+      const r = Math.max(6, T * 0.15);
+      ctx.fillStyle = "rgba(18,12,8,0.92)"; ctx.beginPath(); ctx.arc(bx, by, r, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "rgba(240,214,138,0.7)"; ctx.lineWidth = 1; ctx.stroke();
+      ctx.font = `${Math.round(r * 1.25)}px system-ui, "Apple Color Emoji", "Segoe UI Emoji", sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillStyle = "#f4ead4"; ctx.fillText(COND_ICON[c]!, bx, by + 1);
+    });
   }
 
   function rulers(ctx: CanvasRenderingContext2D, T: number) {
@@ -262,6 +347,11 @@
     const s = toTile(sx, sy);
     message = "";
     if (!s) { selected = null; return; }
+    if (targeting && onTarget) {
+      onTarget(s, data.tokens.find((t) => t.x === s.x && t.y === s.y) ?? null);
+      selected = null;
+      return;
+    }
     const i = idx(b, s.x, s.y);
     const actions: Action[] = [];
     let title = "", sub = "";
@@ -275,10 +365,23 @@
     const link = place?.link ?? obj?.link ?? null;
 
     if (token && token.kind !== "hero") {
-      title = token.name; sub = token.kind === "foe" ? "Enemy" : "";
-      if (data.heroHere) actions.push({ label: token.kind === "foe" ? `Attack ${token.name.split(" ")[0]}` : `Talk to ${token.name.split(" ")[0]}`, run: () => onAction(token.kind === "foe" ? `I attack ${token.name}.` : `I go over to ${token.name} and talk to them.`), primary: true });
+      title = token.name;
+      sub = token.kind === "foe" ? (token.down ? "Down" : "Enemy") : token.side === "party" ? "Ally" : "";
+      if (token.conditions?.length) sub += `${sub ? " · " : ""}${token.conditions.join(", ")}`;
+      const first = token.name.split(" ")[0];
+      if (data.heroHere && fight) {
+        if (token.kind === "foe" && fight.yourTurn && !token.down && onQuickAttack) actions.push({ label: `Attack ${token.name}`, run: () => onQuickAttack(token), primary: true });
+        if (token.kind !== "foe") actions.push({ label: `Say something to ${first}`, run: () => onAction(`I call out to ${token.name}: "`) });
+      } else if (data.heroHere) {
+        if (token.kind === "foe") actions.push({ label: `Attack ${first}`, run: () => onAction(`I attack ${token.name}.`), primary: true });
+        else {
+          actions.push({ label: `Talk to ${first}`, run: () => onAction(`I go over to ${token.name} and talk to them.`), primary: true });
+          if (onStartFight) actions.push({ label: `Attack ${first}…`, run: () => onStartFight(token) });
+        }
+      }
     } else if (token?.kind === "hero") {
       title = token.name; sub = data.heroHere ? `${budget} ft of movement left this turn` : "You are here";
+      if (token.conditions?.length) sub += ` · ${token.conditions.join(", ")}`;
     }
     if (exit) {
       title ||= exit[0]; sub ||= "Way out";
@@ -307,7 +410,7 @@
       }
       actions.unshift({ label: `Walk here (${reachable.get(i)} ft)`, run: async () => { const err = await onMove(s); if (err) message = err; selected = null; }, primary: true });
     } else if (local && !title && !cells(b)[i]!.block && hero) {
-      message = budget <= 0 ? "No movement left this turn. Send your next action to move again." : "Too far for the movement you have left this turn.";
+      message = fight && !fight.yourTurn ? "Wait for your turn." : budget <= 0 ? (fight ? "No movement left. Dash for more, or end your turn." : "No movement left this turn. Send your next action to move again.") : "Too far for the movement you have left this turn.";
     }
     selected = title ? { spot: s, title, sub, actions } : null;
   }
@@ -337,11 +440,12 @@
     </div>
   </div>
 
-  {#if local}
+  {#if local && !fight}
     <div class="move" class:none={budget <= 0}>
       {data.movement.inFight ? "Fight · " : ""}Movement {budget}/{data.movement.speedFt} ft
     </div>
   {/if}
+  {#if hud}{@render hud()}{/if}
 
   {#if painting}<div class="painting">Painting the map…</div>{/if}
   {#if message}<div class="msg-b">{message}</div>{/if}
@@ -372,8 +476,8 @@
   .move { position: absolute; left: 24px; bottom: 10px; background: rgba(18,12,8,0.85); border: 1px solid var(--gold-dim); color: var(--gold); border-radius: 99px; padding: 0.2rem 0.7rem; font-size: 0.8rem; }
   .move.none { border-color: var(--line); color: var(--ink-faint); }
   .painting { position: absolute; inset: 0; display: grid; place-items: center; color: var(--gold-dim); font-style: italic; background: rgba(13,9,7,0.6); }
-  .msg-b { position: absolute; left: 50%; transform: translateX(-50%); bottom: 44px; background: rgba(18,12,8,0.92); border: 1px solid var(--line); border-radius: 8px; padding: 0.35rem 0.7rem; font-size: 0.85rem; color: #f0b3a6; max-width: 90%; text-align: center; }
-  .card { position: absolute; left: 50%; transform: translateX(-50%); bottom: 10px; width: min(380px, calc(100% - 20px)); background: rgba(24,17,12,0.96); border: 1px solid var(--gold-dim); border-radius: 12px; padding: 0.55rem 0.7rem; box-shadow: 0 8px 24px #000a; }
+  .msg-b { position: absolute; left: 50%; transform: translateX(-50%); bottom: var(--msg-bottom, 44px); z-index: 6; background: rgba(18,12,8,0.92); border: 1px solid var(--line); border-radius: 8px; padding: 0.35rem 0.7rem; font-size: 0.85rem; color: #f0b3a6; max-width: 90%; text-align: center; }
+  .card { position: absolute; left: 50%; transform: translateX(-50%); bottom: var(--card-bottom, 10px); z-index: 6; width: min(380px, calc(100% - 20px)); background: rgba(24,17,12,0.96); border: 1px solid var(--gold-dim); border-radius: 12px; padding: 0.55rem 0.7rem; box-shadow: 0 8px 24px #000a; }
   .card strong { font-family: var(--font-display); color: var(--gold); font-weight: 600; }
   .card small { color: var(--ink-faint); }
   .acts { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.45rem; }

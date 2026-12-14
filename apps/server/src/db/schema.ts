@@ -7,6 +7,7 @@ import {
   pgTable, uuid, text, integer, boolean, timestamp, jsonb, real,
   primaryKey, index, uniqueIndex, date, vector, numeric,
 } from "drizzle-orm/pg-core";
+import type { Encounter } from "../game/combat/types.js";
 import { v7 as uuidv7 } from "uuid";
 
 const id = () => uuid("id").primaryKey().$defaultFn(() => uuidv7());
@@ -91,8 +92,8 @@ export const campaigns = pgTable("campaigns", {
   worldNotes: text("world_notes").notNull().default(""),
   /** Turn number of the last rolling-summary update. */
   summarizedTurns: integer("summarized_turns").notNull().default(0),
-  /** Live scene state: foes currently in a fight (until the board/combat phase replaces it). */
-  scene: jsonb("scene").$type<{ foes: { id: string; name: string; monster?: string; ac: number; hp: number; hpMax: number; down: boolean }[]; movedFt?: number }>().notNull().default({ foes: [] }),
+  /** Live scene state: the fight on the board (if any), foes for the DM, movement used this turn. */
+  scene: jsonb("scene").$type<{ foes: { id: string; name: string; monster?: string; ac: number; hp: number; hpMax: number; down: boolean }[]; movedFt?: number; encounter?: Encounter | null }>().notNull().default({ foes: [] }),
   inGameTime: jsonb("in_game_time").$type<{ day: number; minute: number }>().notNull()
     .default({ day: 1, minute: 480 }),
   packId: uuid("pack_id").references(() => campaignPacks.id),
