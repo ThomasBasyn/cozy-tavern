@@ -9,6 +9,7 @@
     "typecheck": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --threshold error"
   },
   "devDependencies": {
+    "@cozytavern/board": "workspace:*",
     "@fontsource/cinzel": "^5.3.1",
     "@fontsource/eb-garamond": "^5.3.1",
     "@sveltejs/adapter-static": "^4.0.1",

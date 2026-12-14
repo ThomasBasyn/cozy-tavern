@@ -71,6 +71,9 @@ export const DM_TOOLS: ToolDef[] = [
     exit_label: { type: "string", description: "Exact label of an exit of the current location." },
     new_place: { type: "object", properties: { name: { type: "string" }, kind: { type: "string" }, hint: { type: "string", description: "What this place should be, based on the story." } }, required: ["hint"], additionalProperties: false },
   }, []),
+  fn("move_hero", "Move the hero's token on the map when they walk somewhere in the scene (to a person, an exit or a thing). In a fight they can't go further than their speed.", {
+    target: { type: "string", description: "Name of a person, exit label, point of interest or object (e.g. 'the bar', 'Marta Quill', 'Front door')." },
+  }, ["target"]),
   fn("finish_turn", "ALWAYS call this exactly once, at the very end of every turn, after your narration. Records what changed. Leave arrays empty when nothing changed.", {
     mood: { type: "string", enum: ["calm", "tavern", "exploration", "tense", "combat", "dungeon", "boss", "sad", "triumphant", "mystery"] },
     summary: { type: "string", description: "One sentence: what happened this turn (for memory)." },
@@ -122,6 +125,7 @@ export interface ToolContext {
   rolls: RollEvent[];
   emit: (event: string, data: unknown) => void;
   enterLocation: (args: { exit_label?: string; new_place?: { name?: string; kind?: string; hint: string } }) => Promise<string>;
+  moveHero?: (target: string) => Promise<string>;
 }
 
 const hpOf = (s: HeroState, max: number): HpState => ({
@@ -297,6 +301,8 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
     }
     case "enter_location":
       return ctx.enterLocation(args as never);
+    case "move_hero":
+      return ctx.moveHero ? ctx.moveHero(String(args.target ?? "")) : "No map.";
     case "finish_turn":
       return "Turn recorded.";
     default:

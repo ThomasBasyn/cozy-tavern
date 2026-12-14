@@ -10,6 +10,7 @@ COPY apps/server/package.json apps/server/
 COPY apps/web/package.json apps/web/
 COPY packages/rules/package.json packages/rules/
 COPY packages/srd/package.json packages/srd/
+COPY packages/board/package.json packages/board/
 RUN pnpm install --frozen-lockfile
 # Source + build (packages, server, and the SvelteKit SPA in apps/web/build)
 COPY packages packages

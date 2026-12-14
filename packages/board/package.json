@@ -1,0 +1,25 @@
+{
+  "name": "@cozytavern/board",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Board engine: map model for every zoom level, layout rasterizer, vision (fog of war) and movement. Pure TypeScript, shared by server and web.",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

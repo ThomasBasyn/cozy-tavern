@@ -13,6 +13,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@cozytavern/board": "workspace:*",
     "@cozytavern/rules": "workspace:*",
     "@cozytavern/srd": "workspace:*",
     "@fastify/compress": "^9.4.2",

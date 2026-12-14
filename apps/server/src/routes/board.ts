@@ -1,0 +1,146 @@
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import { and, eq, inArray } from "drizzle-orm";
+import { idx } from "@cozytavern/board";
+import { db } from "../db/client.js";
+import { boards, campaignCharacters, campaigns, characters, locations, npcs } from "../db/schema.js";
+import { requireAuth } from "../lib/auth.js";
+import { AiError } from "../ai/openrouter.js";
+import { buildSchema } from "../game/character.js";
+import { deriveHeroSheet, type HeroState } from "../game/hero.js";
+import { isBusy } from "../game/turn.js";
+import {
+  ancestry, boardFor, ensureParent, exploreFrom, heroMarkerOn, moveHero, moveSchema, scaleOfLocation, sensesOf, syncTokens,
+  type BoardState, type TokenInfo,
+} from "../game/board.js";
+
+const uuid = z.string().uuid();
+const zooming = new Map<string, Promise<string | null>>();
+
+export async function boardRoutes(app: FastifyInstance): Promise<void> {
+  app.addHook("preHandler", requireAuth);
+
+  const load = async (id: string, userId: string) => {
+    if (!uuid.safeParse(id).success) return null;
+    const [c] = await db.select().from(campaigns).where(and(eq(campaigns.id, id), eq(campaigns.ownerId, userId)));
+    if (!c) return null;
+    const [link] = await db.select().from(campaignCharacters).where(eq(campaignCharacters.campaignId, c.id)).limit(1);
+    const [hero] = link ? await db.select().from(characters).where(eq(characters.id, link.characterId)) : [];
+    if (!hero) return null;
+    const build = buildSchema.parse(hero.build);
+    const state = hero.state as unknown as HeroState;
+    return { c, hero, build, state, sheet: deriveHeroSheet(build, state) };
+  };
+
+  /** The board to show: the hero's current place, or any place they zoomed to. */
+  app.get<{ Params: { id: string }; Querystring: { location?: string } }>("/api/campaigns/:id/board", async (req, reply) => {
+    const p = await load(req.params.id, req.user!.id);
+    if (!p) return reply.code(404).send({ error: "Campaign not found" });
+    const { c, build, state, sheet } = p;
+    const current = c.currentLocationId;
+    if (!current) return { status: "none" };
+    const target = req.query.location && uuid.safeParse(req.query.location).success ? req.query.location : current;
+    const [loc] = await db.select().from(locations).where(and(eq(locations.id, target), eq(locations.campaignId, c.id)));
+    if (!loc) return reply.code(404).send({ error: "Place not found" });
+
+    const heroHere = target === current;
+    let b = heroHere ? await boardFor(target).then((x) => (x ? syncTokens(c.id, target, { foes: c.scene?.foes ?? [] }) : null)) : await boardFor(target);
+    if (!b) return { status: "drawing", location: { id: loc.id, name: loc.name } };
+
+    const board = b.board;
+    const senses = sensesOf(sheet, state);
+    let visible: Set<number> | null = null;
+    let st: BoardState = b.state;
+    if (heroHere && st.tokens.hero) {
+      const r = exploreFrom(board, st, st.tokens.hero, senses);
+      if (r.state.explored !== st.explored) {
+        await db.update(boards).set({ currentGrid: r.state as unknown as Record<string, unknown> }).where(eq(boards.id, b.id));
+      }
+      st = r.state;
+      visible = r.visible;
+    }
+
+    // tokens: on the hero's board everyone in sight; elsewhere only where the hero is
+    const tokens: TokenInfo[] = [];
+    const chain = await ancestry(current);
+    if (heroHere) {
+      const ids = Object.keys(st.tokens).filter((k) => k !== "hero");
+      const people = ids.length ? await db.select({ id: npcs.id, name: npcs.name, attitude: npcs.attitude, portrait: npcs.portraitAssetId, companion: npcs.isCompanion }).from(npcs).where(inArray(npcs.id, ids.filter((x) => uuid.safeParse(x).success))) : [];
+      const foes = (c.scene?.foes ?? []).filter((f) => !f.down);
+      for (const [id, s] of Object.entries(st.tokens)) {
+        const seen = !visible || visible.has(idx(board, s.x, s.y));
+        if (id === "hero") tokens.push({ id, kind: "hero", name: build.name, x: s.x, y: s.y, hp: state.hp, hpMax: sheet.hp.max });
+        else if (seen) {
+          const n = people.find((x) => x.id === id);
+          const f = foes.find((x) => x.id === id);
+          if (n) tokens.push({ id, kind: "npc", name: n.name, x: s.x, y: s.y });
+          else if (f) tokens.push({ id, kind: "foe", name: f.name, x: s.x, y: s.y, hp: f.hp, hpMax: f.hpMax });
+        }
+      }
+    } else {
+      const m = await heroMarkerOn(board, chain);
+      if (m) tokens.push({ id: "hero", kind: "hero", name: build.name, x: m.x, y: m.y });
+    }
+
+    const parent = loc.parentLocationId ? (await db.select({ id: locations.id, name: locations.name }).from(locations).where(eq(locations.id, loc.parentLocationId)))[0] ?? null : null;
+    const scale = scaleOfLocation(loc);
+    const linkIds = [...new Set([...board.objects.map((o) => o.link), ...board.places.map((x) => x.link)].filter(Boolean) as string[])];
+    const links = linkIds.length ? await db.select({ id: locations.id, name: locations.name }).from(locations).where(inArray(locations.id, linkIds)) : [];
+
+    return {
+      status: "ready",
+      location: { id: loc.id, name: loc.name, kind: loc.kind, scale },
+      current: { id: current, onPath: chain.map((x) => x.id) },
+      board,
+      version: b.version,
+      explored: heroHere ? st.explored : null,
+      senses,
+      heroHere,
+      tokens,
+      parent,
+      canZoomOut: !!parent || scale !== "world",
+      links,
+      movement: { speedFt: sheet.speed, usedFt: c.scene?.movedFt ?? 0, inFight: (c.scene?.foes ?? []).some((f) => !f.down) },
+      busy: isBusy(c.id),
+    };
+  });
+
+  /** Zoom out: the place one level up (made the first time, which takes a moment). */
+  app.post<{ Params: { id: string } }>("/api/campaigns/:id/board/zoom-out", async (req, reply) => {
+    const body = z.object({ from: z.string().uuid() }).safeParse(req.body);
+    if (!body.success) return reply.code(400).send({ error: "Invalid request" });
+    const p = await load(req.params.id, req.user!.id);
+    if (!p) return reply.code(404).send({ error: "Campaign not found" });
+    const [loc] = await db.select().from(locations).where(and(eq(locations.id, body.data.from), eq(locations.campaignId, p.c.id)));
+    if (!loc) return reply.code(404).send({ error: "Place not found" });
+    if (scaleOfLocation(loc) === "world" && !loc.parentLocationId) return reply.code(400).send({ error: "This is the whole world." });
+    try {
+      let job = zooming.get(loc.id);
+      if (!job) { job = ensureParent(p.c.id, loc.id).finally(() => zooming.delete(loc.id)); zooming.set(loc.id, job); }
+      const parentId = await job;
+      if (!parentId) return reply.code(400).send({ error: "There is nothing bigger to show." });
+      boardFor(parentId).catch(() => null); // start drawing right away
+      return { locationId: parentId };
+    } catch (e) {
+      const err = e instanceof AiError ? e : new AiError((e as Error).message, 500, "error");
+      return reply.code(err.status >= 400 && err.status < 600 ? err.status : 500).send({ error: err.message });
+    }
+  });
+
+  /** Move the hero on their current board, within the movement they have left this turn. */
+  app.post<{ Params: { id: string } }>("/api/campaigns/:id/board/move", async (req, reply) => {
+    const body = moveSchema.safeParse(req.body);
+    if (!body.success) return reply.code(400).send({ error: "Invalid square" });
+    const p = await load(req.params.id, req.user!.id);
+    if (!p) return reply.code(404).send({ error: "Campaign not found" });
+    if (isBusy(p.c.id)) return reply.code(409).send({ error: "Wait until the DM has finished." });
+    if (!p.c.currentLocationId) return reply.code(400).send({ error: "No map yet." });
+    if (p.state.dead || p.state.hp <= 0) return reply.code(409).send({ error: "Your hero can't move right now." });
+    const used = p.c.scene?.movedFt ?? 0;
+    const budget = Math.max(0, p.sheet.speed - used);
+    const r = await moveHero(p.c.id, p.c.currentLocationId, body.data, budget, sensesOf(p.sheet, p.state));
+    if ("error" in r) return reply.code(400).send({ error: r.error });
+    await db.update(campaigns).set({ scene: { ...(p.c.scene ?? { foes: [] }), movedFt: used + r.costFt } }).where(eq(campaigns.id, p.c.id));
+    return { ok: true, path: r.path, usedFt: used + r.costFt, speedFt: p.sheet.speed, explored: r.state.explored };
+  });
+}

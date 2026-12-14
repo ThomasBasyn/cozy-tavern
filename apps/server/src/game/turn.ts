@@ -17,6 +17,7 @@ import {
 } from "../db/schema.js";
 import { levelForXp } from "@cozytavern/rules";
 import { indexCampaign, recall, type Recalled } from "../ai/memory.js";
+import { boardFor, moveHeroToward, sensesOf, syncTokens } from "./board.js";
 import { chat, chatStream, AiError, type ChatMessage, type ToolCall } from "../ai/openrouter.js";
 import { buildSchema, type Build } from "./character.js";
 import { deriveHeroSheet, type HeroState, type InvItem } from "./hero.js";
@@ -147,6 +148,24 @@ async function buildContext(play: NonNullable<Awaited<ReturnType<typeof loadPlay
     steer.length ? `THE PLAYER'S WISHES FOR THE STORY (steer gently, don't break immersion):\n${steer.map((s) => `- ${s.text}`).join("\n")}` : "",
   ].filter(Boolean).join("\n\n");
 
+  // where everyone stands on the board
+  let boardBlock = "";
+  if (locationId) {
+    const b = await boardFor(locationId).catch(() => null);
+    const hero = b?.state.tokens.hero;
+    if (b && hero) {
+      const bd = b.board;
+      const ft = (s: { x: number; y: number }) => Math.max(Math.abs(s.x - hero.x), Math.abs(s.y - hero.y)) * bd.ftPerTile;
+      const people = canon?.npcs ?? [];
+      const near = [
+        ...people.filter((n) => b.state.tokens[n.id]).map((n) => `${n.name} ${ft(b.state.tokens[n.id]!)} ft`),
+        ...Object.entries(bd.exits).map(([k, v]) => `exit "${k}" ${ft(v)} ft`),
+        ...Object.entries(bd.pois).map(([k, v]) => `${k} ${ft(v)} ft`),
+      ];
+      boardBlock = `BOARD: the player moves the hero on a ${bd.scale} map (1 square = ${bd.ftPerTile} ft); hero at square (${hero.x},${hero.y}). Distances: ${near.join(", ") || "nothing notable"}. Respect this position; when the hero moves somewhere in the story, call move_hero.`;
+    }
+  }
+
   const minute = c.inGameTime.minute;
   const state2 = [
     `WORLD NOTES (canon):\n${c.worldNotes || c.settingPrompt}`,
@@ -154,6 +173,7 @@ async function buildContext(play: NonNullable<Awaited<ReturnType<typeof loadPlay
     c.rollingSummary ? `STORY SO FAR:\n${c.rollingSummary}` : "",
     memories.length ? `MEMORIES FROM EARLIER IN THE CAMPAIGN (true; use them when they matter, keep people and promises consistent):\n${memories.map((m) => `- ${m.text}`).join("\n")}` : "",
     canon ? canonText(canon) : "LOCATION: none yet. Call enter_location with new_place to establish where the hero is.",
+    boardBlock,
     npcBlock,
     companions.length ? `COMPANIONS travelling with the hero: ${companions.map((n) => `${n.name} (${n.personality})`).join("; ")}` : "",
     foes.some((f) => !f.down) ? `ACTIVE FIGHT, tracked foes: ${foesLine({ foes })}` : "",
@@ -208,6 +228,13 @@ async function genesis(play: NonNullable<Awaited<ReturnType<typeof loadPlay>>>, 
   emit("location", { id: locId, name: spec.name });
 }
 
+/** The label of the exit on `to` that leads back to `from` (where the hero appears). */
+async function backLabel(to: string, from: string): Promise<string | null> {
+  const [conn] = await db.select({ label: locationConnections.label }).from(locationConnections)
+    .where(and(eq(locationConnections.fromLocationId, to), eq(locationConnections.toLocationId, from)));
+  return conn?.label ?? null;
+}
+
 /* ------------------------------------------------------------ the turn */
 
 export interface TurnInput { kind: "start" | "player" | "ooc"; text: string }
@@ -251,6 +278,14 @@ export async function playTurn(campaignId: string, userId: string, input: TurnIn
     const locationsEntered: string[] = [];
     const toolCtx: ToolContext = {
       foes, build: play.build, sheet: ctxData.sheet, state: play.state, rolls: rollEvents, emit,
+      moveHero: async (target) => {
+        if (!locationId) return "No map here.";
+        const b = await boardFor(locationId);
+        if (!b) return "The map is still being drawn; just narrate the movement.";
+        const r = await moveHeroToward(c.id, locationId, target, ctxData.canon?.npcs ?? [], foes.some((f) => !f.down) ? Math.max(0, ctxData.sheet.speed - (c.scene?.movedFt ?? 0)) : 100_000, sensesOf(ctxData.sheet, play.state));
+        if (r.ok) emit("board", { moved: true });
+        return r.message;
+      },
       enterLocation: async (args) => {
         const from = locationId ? await locationCanon(locationId) : null;
         // known exit -> existing place?
@@ -259,6 +294,8 @@ export async function playTurn(campaignId: string, userId: string, input: TurnIn
             .where(and(eq(locationConnections.fromLocationId, from.id), ilike(locationConnections.label, args.exit_label)));
           if (conn?.state && (conn.state as { blocked?: string }).blocked) return `BLOCKED: "${conn.label}" - ${(conn.state as { blocked?: string }).blocked}. The hero can't go this way right now.`;
           if (conn?.toLocationId) {
+            arrivedVia = await backLabel(conn.toLocationId, from.id);
+            boardFor(conn.toLocationId).catch(() => null);
             locationId = conn.toLocationId;
             const canon = await locationCanon(locationId);
             locationsEntered.push(locationId);
@@ -270,6 +307,8 @@ export async function playTurn(campaignId: string, userId: string, input: TurnIn
         const known = await findLocationByName(c.id, args.new_place?.name);
         if (known && known.id !== from?.id) {
           if (from) await linkPlaces(c.id, from.id, known.id, args.exit_label);
+          if (from) arrivedVia = await backLabel(known.id, from.id);
+          boardFor(known.id).catch(() => null);
           locationId = known.id;
           locationsEntered.push(known.id);
           const canon = await locationCanon(known.id);
@@ -283,6 +322,8 @@ export async function playTurn(campaignId: string, userId: string, input: TurnIn
         const same = await findLocationByName(c.id, spec.name);
         if (same && same.id !== from?.id) {
           if (from) await linkPlaces(c.id, from.id, same.id, args.exit_label);
+          if (from) arrivedVia = await backLabel(same.id, from.id);
+          boardFor(same.id).catch(() => null);
           locationId = same.id;
           locationsEntered.push(same.id);
           const canon = await locationCanon(same.id);
@@ -290,6 +331,8 @@ export async function playTurn(campaignId: string, userId: string, input: TurnIn
           return `The hero arrives at a KNOWN place. Describe it exactly as this canon says:\n${canon ? canonText(canon) : ""}`;
         }
         const newId = await createLocation(c.id, spec, c.currentSessionNo, from ? { locationId: from.id, exitLabel: args.exit_label } : undefined);
+        if (from) arrivedVia = await backLabel(newId, from.id);
+        boardFor(newId).catch(() => null);
         locationId = newId;
         locationsEntered.push(newId);
         emit("location", { id: newId, name: spec.name });
@@ -298,6 +341,7 @@ export async function playTurn(campaignId: string, userId: string, input: TurnIn
       },
     };
 
+    let arrivedVia: string | null = null;
     let narration = "";
     let finish: FinishPayload | null = null;
     let lastModel = "";
@@ -370,6 +414,9 @@ export async function playTurn(campaignId: string, userId: string, input: TurnIn
       inGameTime: { day: c.inGameTime.day + Math.floor(minute / 1440), minute: minute % 1440 },
     }).where(eq(campaigns.id, c.id));
     await saveHero(play);
+    if (locationId && locationId !== c.currentLocationId) {
+      syncTokens(c.id, locationId, { arrivedVia, foes }).catch((e) => console.warn("token sync failed:", (e as Error).message));
+    }
 
     emit("done", {
       turnId: applied.dmTurnId, playerTurnId: applied.playerTurnId, mood: finish.mood, locationId, changes,

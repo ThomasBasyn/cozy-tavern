@@ -12,6 +12,7 @@
   import JournalPanel from "#lib/campaign/JournalPanel.svelte";
   import TablePanel from "#lib/campaign/TablePanel.svelte";
   import GearPanel from "#lib/campaign/GearPanel.svelte";
+  import BoardPanel from "#lib/board/BoardPanel.svelte";
   import { narrator } from "#lib/campaign/narrator.svelte.ts";
 
   const id = $derived(page.params.id!);
@@ -21,7 +22,9 @@
   let more = $state(false);
   let loadError = $state("");
   let tab = $state<"scene" | "hero" | "gear" | "journal" | "table">("scene");
-  let sheetOpen = $state(false); // mobile side panel
+  let sheetOpen = $state(false); // side panel as a drawer (smaller screens)
+  let mapMode = $state(false);   // phones: show the map instead of the story
+  let boardTick = $state(0);     // bump to reload the board
 
   let input = $state("");
   let ooc = $state(false);
@@ -99,6 +102,7 @@
         else if (ev === "hero" && c?.hero) Object.assign(c.hero.state, d);
         else if (ev === "foes" && c) c.foes = (d as CampaignView["foes"]).filter((f) => !f.down);
         else if (ev === "location") moved = true;
+        else if (ev === "board") boardTick++;
         else if (ev === "done") live.changes = d.changes?.lines ?? [];
         else if (ev === "error") { failed = true; error = d.error; }
       });
@@ -116,6 +120,7 @@
     }
     await Promise.all([loadTurns(), loadCampaign()]);
     live = null;
+    boardTick++;
     if (moved && tab !== "scene" && window.innerWidth > 900) tab = "scene";
     toBottom(true);
     box?.focus();
@@ -133,7 +138,7 @@
   function keydown(e: KeyboardEvent) {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); }
   }
-  function act(text: string) { input = text; sheetOpen = false; box?.focus(); }
+  function act(text: string) { input = text; sheetOpen = false; mapMode = false; setTimeout(() => box?.focus(), 50); }
 
   const TABS = [["scene", "Scene"], ["hero", "Hero"], ["gear", "Gear"], ["journal", "Journal"], ["table", "Table"]] as const;
 </script>
@@ -145,7 +150,7 @@
 {:else if !c}
   <p class="faint" style="text-align: center; margin-top: 25vh">Lighting the candles…</p>
 {:else}
-  <div class="play" style="--mood: {mood}">
+  <div class="play" class:mapmode={mapMode} style="--mood: {mood}">
     <section class="story">
       <div class="bar-top">
         <a class="back" href="/campaigns" aria-label="All campaigns">‹</a>
@@ -233,6 +238,10 @@
       {/if}
     </section>
 
+    <section class="mapcol">
+      <BoardPanel campaignId={id} refresh={boardTick} onAction={act} />
+    </section>
+
     <aside class="side" class:open={sheetOpen}>
       <div class="sheet-handle"><button class="ghost tiny" onclick={() => (sheetOpen = false)}>Close</button></div>
       <nav class="tabs">{#each TABS as [k, label] (k)}<button class:active={tab === k} onclick={() => (tab = k)}>{label}</button>{/each}</nav>
@@ -245,16 +254,24 @@
       </div>
     </aside>
 
-    <nav class="mobile-tabs">{#each TABS as [k, label] (k)}<button class="ghost" onclick={() => { tab = k; sheetOpen = true; }}>{label}</button>{/each}</nav>
+    <nav class="mobile-tabs">
+      <button class="maptoggle" class:on={mapMode} onclick={() => (mapMode = !mapMode)}>{mapMode ? "Story" : "Map"}</button>
+      {#each TABS as [k, label] (k)}<button class="ghost" onclick={() => { tab = k; sheetOpen = true; }}>{label}</button>{/each}
+    </nav>
     {#if sheetOpen}<div class="scrim" role="presentation" onclick={() => (sheetOpen = false)}></div>{/if}
   </div>
 {/if}
 
 <style>
   .play {
-    display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 1rem;
-    height: calc(100dvh - 3.6rem - env(safe-area-inset-top)); margin: -1.5rem -1rem -4rem; padding: 0.8rem 1rem 0.8rem;
+    display: grid; grid-template-columns: minmax(360px, 0.9fr) minmax(0, 1.3fr) 340px; grid-template-rows: minmax(0, 1fr); gap: 0.8rem;
+    height: calc(100dvh - 3.6rem - env(safe-area-inset-top)); margin: -1.5rem 0 -4rem; padding: 0.8rem 1rem 0.8rem;
+    /* use the whole width of the screen, not the narrow page column */
+    width: 100vw; position: relative; left: 50%; transform: translateX(-50%); max-width: 2400px; box-sizing: border-box;
   }
+  /* the board is always there next to the story */
+  .mapcol { min-height: 0; min-width: 0; }
+  .maptoggle { display: none; }
   .story { display: flex; flex-direction: column; min-height: 0; border: 1px solid var(--line); border-radius: 14px; background: #120d0a99; overflow: hidden; box-shadow: 0 -2px 0 var(--mood) inset, 0 0 40px color-mix(in srgb, var(--mood) 12%, transparent); transition: box-shadow 1s; }
   .bar-top { display: flex; align-items: center; gap: 0.7rem; padding: 0.55rem 0.9rem; border-bottom: 1px solid var(--line); background: #1e1712cc; }
   .back { font-size: 1.6rem; line-height: 1; text-decoration: none; color: var(--gold-dim); }
@@ -332,11 +349,26 @@
   .pane { flex: 1; overflow-y: auto; padding: 1rem; }
   .sheet-handle, .mobile-tabs, .scrim { display: none; }
 
+  /* medium screens: story + board, the side panel slides in from the right */
+  @media (max-width: 1500px) {
+    .play { grid-template-columns: minmax(340px, 1fr) minmax(0, 1.25fr); grid-template-rows: minmax(0, 1fr) auto; }
+    .mobile-tabs { display: grid; grid-column: 1 / -1; grid-template-columns: repeat(5, 1fr); gap: 0.4rem; }
+    .mobile-tabs button { justify-content: center; padding: 0.35rem 0.2rem; font-size: 0.7rem; }
+    .side { position: fixed; top: 4rem; right: 0.6rem; bottom: 0.6rem; width: min(390px, 92vw); z-index: 40; transform: translateX(110%); transition: transform 0.25s ease; box-shadow: -10px 0 30px #000a; }
+    .side.open { transform: none; }
+    .sheet-handle { display: flex; justify-content: flex-end; padding: 0.4rem 0.6rem 0; }
+    .scrim { display: block; position: fixed; inset: 0; background: #0006; z-index: 39; }
+  }
+
   @media (max-width: 900px) {
-    .play { grid-template-columns: 1fr; padding: 0.5rem; gap: 0; height: calc(100dvh - 3.3rem - env(safe-area-inset-top)); margin: -1.5rem -1rem -4rem; grid-template-rows: minmax(0, 1fr) auto; }
-    .mobile-tabs { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.3rem; padding-top: 0.4rem; }
+    .play { grid-template-columns: 1fr; padding: 0.5rem; gap: 0; height: calc(100dvh - 3.3rem - env(safe-area-inset-top)); margin: -1.5rem 0 -4rem; grid-template-rows: minmax(0, 1fr) auto; }
+    .play:not(.mapmode) .mapcol { display: none; }
+    .play.mapmode .story { display: none; }
+    .maptoggle { display: inline-flex; justify-content: center; padding: 0.4rem 0.2rem; font-size: 0.68rem; }
+    .maptoggle.on { background: var(--gold); color: #2b1d0e; }
+    .mobile-tabs { display: grid; grid-template-columns: repeat(6, 1fr); gap: 0.3rem; padding-top: 0.4rem; }
     .mobile-tabs button { justify-content: center; padding: 0.4rem 0.2rem; font-size: 0.68rem; }
-    .side { position: fixed; left: 0; right: 0; bottom: 0; height: 78dvh; z-index: 40; border-radius: 16px 16px 0 0; transform: translateY(105%); transition: transform 0.25s ease; padding-bottom: env(safe-area-inset-bottom); }
+    .side { position: fixed; left: 0; right: 0; top: auto; bottom: 0; width: auto; height: 78dvh; z-index: 40; border-radius: 16px 16px 0 0; transform: translateY(105%); transition: transform 0.25s ease; padding-bottom: env(safe-area-inset-bottom); }
     .side.open { transform: none; }
     .sheet-handle { display: flex; justify-content: flex-end; padding: 0.4rem 0.6rem 0; }
     .scrim { display: block; position: fixed; inset: 0; background: #0008; z-index: 39; }

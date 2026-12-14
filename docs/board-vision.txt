@@ -27,7 +27,10 @@ To build after level-up and long-term memory.
 5. Combat on the board: initiative, actions, range and line of sight checked
    in code, enemies act from their stat blocks, the DM narrates.
 
-Open questions to settle before building:
-   - Board always visible, or only in fights and exploration scenes?
-   - Look: hand-drawn warm style like the rest of the app, or crisp tiles?
-   - iPhone: separate full-screen board view?
+Decisions (14 Dec 2026):
+   - The board is always visible; you can always zoom out and back in.
+   - Style: painted battle map like the reference images, as detailed as possible.
+   - iPhone: a Map / Story switch.
+
+Status: 1-4 built (vision, movement, a canon board per place, zoom levels).
+Next: 5 (full combat on the board).

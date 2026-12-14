@@ -96,6 +96,8 @@ apps/server/        Fastify API, Drizzle schema + migrations
 packages/rules/     5e rules engine: dice, checks, saves, attacks, damage,
                     death saves, rests, leveling, grid distance, conditions
 packages/srd/       SRD 5.2 JSON data + loader
+packages/board/     board engine shared by server and web: map model per zoom level,
+                    layout rasterizer + repair, vision/fog, movement, fallback layouts
 docker/             Dockerfile(s)
 data/               generated assets (gitignored)
 ```
@@ -179,6 +181,16 @@ The creator walks through 10 steps: Concept, Species, Class, Background, Abiliti
 
 **DM personalities:** The Hearthkeeper, The Grim Chronicler, The Jester, The Cinematic Bard, The Rules Sage and The Patient Mentor. Every one is fair but strict and follows the same rules; only the storytelling style changes.
 
+## The board
+
+The map is always next to the story (on a phone: the **Map** button). Every place gets its own painted board once, and it stays canon.
+
+- **Zoom levels:** room (5 ft squares) → area/street (5 ft) → town (10 ft) → region (1 mile) → world (10 miles). The ⤢ button zooms out to the bigger map; the first time, the containing place is chosen (an existing one when it fits) and drawn. Tap a building or a place with a known inside to zoom in; ⌂ goes back to where you are.
+- **Vision:** you only see what is in your line of sight. Walls, buildings and pillars block it. In the dark you see only within your darkvision or a carried light, plus squares lit by hearths, lamps and torches. Squares you have seen stay on the map, dimmed (fog of war).
+- **Movement:** tap a square to walk there. Squares cost 5 ft (also diagonals), difficult terrain double, and you can't pass walls or other creatures. Your speed is your budget per turn; it refills when you send your next action. The DM can move you too (`move_hero`) when the story says you walk somewhere, and knows where everyone stands.
+- **Tap things:** a person (talk/attack), an exit (go through), a building (go there / look inside), a place on the region map (travel / zoom in). The action lands in your text box.
+- **How it's made:** the AI describes the place in shapes (rooms, buildings, roads, rivers, props), `packages/board` turns that into squares and repairs it (everything reachable, exits on walkable squares), with a fallback generator if the AI answer is unusable. The web app paints it per pixel: grass, dirt, cobbles, planks, flagstones, water with shorelines, roofs, trees and 60+ kinds of props, all original artwork in code.
+
 ## AI calls and costs
 
 Every AI call goes through `apps/server/src/ai/openrouter.ts`:
@@ -211,7 +223,7 @@ All dice are rolled in code using `crypto.randomInt`. The LLM never decides a ro
 ## Roadmap
 
 1. **MVP** (done): character creation, AI DM chat, rules engine, persistent locations, cost tracking (steps 1a–1e)
-2. Board + tokens with fog of war and zoom levels (room → town → region → world), full combat (see `docs/board-vision.txt`); level up and long-term memory are done
+2. Full combat on the board (initiative, actions, reach and line of sight in code). Done so far: level up, long-term memory, the board with fog of war and zoom levels
 3. Portraits and scene images (voice with Kokoro was pulled forward and is done)
 4. Multiple campaigns, companions, campaign packs, achievements, music
 5. Multiplayer
