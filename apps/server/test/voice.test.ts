@@ -63,3 +63,18 @@ describe("voices", () => {
     expect(guessTraits("A gentle young priestess, she hums while she works")).toMatchObject({ gender: "female", age: "young" });
   });
 });
+
+describe("gender from the story", () => {
+  it("reads pronouns around a character's name", async () => {
+    const { genderFromStory } = await import("../src/ai/voice.js");
+    const turns = [
+      `Halda Kreel appears in the smithy mouth, wiping her hands. "Toll riders," she says, flat.`,
+      `Halda spits into the forge. She doesn't look at you.`,
+      `Colm Voss hauls the chain. His shoulders burn.`,
+    ];
+    expect(genderFromStory("Halda Kreel", turns)).toMatchObject({ gender: "female" });
+    expect(genderFromStory("Halda Kreel", turns).strength).toBeGreaterThanOrEqual(2);
+    expect(genderFromStory("Colm Voss", turns).gender).toBe("male");
+    expect(genderFromStory("Deacon Wren", turns).gender).toBeUndefined();
+  });
+});

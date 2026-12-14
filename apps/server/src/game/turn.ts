@@ -437,7 +437,7 @@ async function applyFinish(play: NonNullable<Awaited<ReturnType<typeof loadPlay>
   for (const n of f.new_npcs) {
     if (await findNpc(c.id, n.name)) continue;
     const guessed = guessTraits(`${n.role ?? ""} ${n.appearance} ${n.personality}`);
-    const voice = pickVoice({ ...guessed, ...Object.fromEntries(Object.entries(n.voice ?? {}).filter(([, v]) => v)) }, `${c.id}:${n.name}`);
+    const voice = { ...pickVoice({ ...guessed, ...Object.fromEntries(Object.entries(n.voice ?? {}).filter(([, v]) => v)) }, `${c.id}:${n.name}`), sure: n.voice?.gender === "male" || n.voice?.gender === "female" };
     await db.insert(npcs).values({
       campaignId: c.id, name: n.name.slice(0, 80), appearance: n.appearance.slice(0, 600), personality: `${n.role ? n.role + ". " : ""}${n.personality}`.slice(0, 600),
       attitude: Math.max(-5, Math.min(5, n.attitude ?? 0)), homeLocationId: locationId, currentLocationId: locationId, voiceId: formatSpec(voice),

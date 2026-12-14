@@ -54,16 +54,48 @@ export interface VoiceTraits {
   gender?: string; age?: string; accent?: string; timbre?: string;
 }
 
-/** A voice = Kokoro voice expression + speed, stored as "bm_george(3)+am_onyx(1)@0.92". */
-export interface VoiceSpec { voice: string; speed: number }
+/**
+ * A voice = Kokoro voice expression + speed, stored as "bm_george(3)+am_onyx(1)@0.92".
+ * A trailing "!" means the gender is certain (given by the DM or chosen by the player);
+ * without it the voice was guessed and may be corrected once the story says more.
+ */
+export interface VoiceSpec { voice: string; speed: number; sure?: boolean }
 
-export function formatSpec(s: VoiceSpec): string { return `${s.voice}@${s.speed.toFixed(2)}`; }
+export function formatSpec(s: VoiceSpec): string { return `${s.voice}@${s.speed.toFixed(2)}${s.sure ? "!" : ""}`; }
 export function parseSpec(raw: string | null | undefined): VoiceSpec | null {
   if (!raw) return null;
-  const [voice, sp] = raw.split("@");
+  const sure = raw.endsWith("!");
+  const [voice, sp] = raw.replace(/!$/, "").split("@");
   if (!voice || !/^[a-z_]+(\(\d+\))?(\+[a-z_]+(\(\d+\))?)*$/.test(voice)) return null;
   const speed = Number(sp ?? 1);
-  return { voice, speed: Number.isFinite(speed) ? Math.min(1.4, Math.max(0.7, speed)) : 1 };
+  return { voice, speed: Number.isFinite(speed) ? Math.min(1.4, Math.max(0.7, speed)) : 1, ...(sure ? { sure } : {}) };
+}
+
+/** Gender of a voice expression, from its main voice ("af_…"/"bf_…" = female). */
+export function specGender(s: VoiceSpec): Gender {
+  return /^[ab]f_/.test(s.voice) ? "female" : "male";
+}
+
+/**
+ * How the story refers to someone: counts "she/her" vs "he/him/his" in the sentences that
+ * mention them and in the sentence right after each mention.
+ */
+export function genderFromStory(name: string, texts: string[]): { gender?: Gender; strength: number } {
+  const first = name.split(/\s+/)[0]!.toLowerCase();
+  const forms = [name.toLowerCase(), ...(first.length > 2 && !/^(the|old|young|ser|sir|lady|lord|deacon|captain|brother|sister|mother|father)$/.test(first) ? [first] : [])];
+  let fem = 0, mal = 0;
+  for (const t of texts) {
+    const sents = t.replace(/\n+/g, " ").match(/[^.!?]+[.!?]+["”']?|[^.!?]+$/g) ?? [];
+    sents.forEach((s, i) => {
+      const low = s.toLowerCase();
+      if (!forms.some((f) => new RegExp(`\\b${f.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(low))) return;
+      const window = `${low} ${(sents[i + 1] ?? "").toLowerCase()}`.replace(/"[^"]*"|“[^”]*”/g, " ");
+      fem += (window.match(/\b(she|her|hers|herself)\b/g) ?? []).length;
+      mal += (window.match(/\b(he|him|his|himself)\b/g) ?? []).length;
+    });
+  }
+  if (fem === mal) return { strength: 0 };
+  return { gender: fem > mal ? "female" : "male", strength: Math.abs(fem - mal) };
 }
 
 function hashNum(s: string): number {

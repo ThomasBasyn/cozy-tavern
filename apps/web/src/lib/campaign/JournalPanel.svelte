@@ -17,10 +17,11 @@
     a.onerror = () => { previewing = null; voiceErr = "The voice server didn't answer."; };
     a.play().catch(() => (previewing = null));
   }
-  async function newVoice(n: CampaignView["npcs"][number]) {
-    try { const r = await api<{ voice: string }>(`/api/campaigns/${c.id}/npcs/${n.id}/voice`, { method: "PUT", json: { voice: "auto" } }); n.voice = r.voice; preview(n); }
+  async function setVoice(n: CampaignView["npcs"][number], voice: "auto" | "female" | "male") {
+    try { const r = await api<{ voice: string }>(`/api/campaigns/${c.id}/npcs/${n.id}/voice`, { method: "PUT", json: { voice } }); n.voice = r.voice; preview(n); }
     catch (e) { voiceErr = (e as Error).message; }
   }
+  const isFemale = (v: string | null) => !!v && /^[ab]f_/.test(v);
   const active = $derived(c.quests.filter((q) => q.status === "active").sort((a, b) => Number(b.current) - Number(a.current)));
   const closed = $derived(c.quests.filter((q) => q.status !== "active"));
   const KIND: Record<string, string> = { decision: "Decision", promise: "Promise", debt: "Debt", relationship: "Bond", lore: "Lore", lead: "Lead" };
@@ -46,7 +47,9 @@
       {#if n.alive}
         <span class="vbtns">
           {#if n.voice}<button class="ghost v" title="Hear their voice" onclick={() => preview(n)}>{previewing === n.id ? "…" : "🔊"}</button>{/if}
-          <button class="ghost v" title="Give them a different voice" onclick={() => newVoice(n)}>↻</button>
+          <button class="ghost v" class:on={isFemale(n.voice)} title="Female voice" onclick={() => setVoice(n, "female")}>♀</button>
+          <button class="ghost v" class:on={!!n.voice && !isFemale(n.voice)} title="Male voice" onclick={() => setVoice(n, "male")}>♂</button>
+          <button class="ghost v" title="Another voice (same gender)" onclick={() => setVoice(n, "auto")}>↻</button>
         </span>
       {/if}
     </div>
@@ -76,6 +79,7 @@
   .npc { display: flex; justify-content: space-between; align-items: center; gap: 0.4rem; }
   .vbtns { display: inline-flex; gap: 0.25rem; flex-shrink: 0; }
   .v { padding: 0.1rem 0.45rem; font-size: 0.75rem; }
+  .v.on { color: var(--gold); border-color: var(--gold); }
   .dead { text-decoration: line-through; opacity: 0.6; }
   .places { font-size: 0.9rem; }
 </style>

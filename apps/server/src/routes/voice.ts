@@ -1,12 +1,12 @@
 import type { FastifyInstance } from "fastify";
 import { createReadStream } from "node:fs";
 import { z } from "zod";
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { campaigns, dmPersonas, npcs, settings, turns } from "../db/schema.js";
 import { requireAuth } from "../lib/auth.js";
 import {
-  BASE_VOICES, TtsError, formatSpec, guessTraits, parseSpec, pickVoice, segmentNarration, synthesize, ttsStatus,
+  BASE_VOICES, TtsError, formatSpec, genderFromStory, guessTraits, parseSpec, pickVoice, segmentNarration, specGender, synthesize, ttsStatus,
   type Segment, type VoiceSpec,
 } from "../ai/voice.js";
 
@@ -27,14 +27,25 @@ async function narratorFor(campaignId: string): Promise<VoiceSpec> {
   return parseSpec(p?.v) ?? DEFAULT_NARRATOR;
 }
 
-/** An NPC's voice; NPCs from before voices existed get one now (and keep it). */
+/**
+ * An NPC's voice. If their gender isn't certain yet, the story decides: how the DM refers
+ * to them ("she says", "his hands"). Once the story is clear the voice is fixed for good.
+ */
 async function npcVoice(npcId: string, campaignId: string): Promise<VoiceSpec> {
   const [n] = await db.select().from(npcs).where(eq(npcs.id, npcId));
   if (!n) return pickVoice({}, `${campaignId}:stranger`);
   const existing = parseSpec(n.voiceId);
-  if (existing) return existing;
-  const spec = pickVoice(guessTraits(`${n.appearance} ${n.personality}`), `${campaignId}:${n.name}`);
-  await db.update(npcs).set({ voiceId: formatSpec(spec) }).where(eq(npcs.id, n.id));
+  if (existing?.sure) return existing;
+  const stories = await db.select({ content: turns.content }).from(turns)
+    .where(and(eq(turns.campaignId, campaignId), eq(turns.kind, "dm"))).orderBy(desc(turns.createdAt)).limit(150);
+  const told = genderFromStory(n.name, stories.map((t) => t.content));
+  const traits = guessTraits(`${n.appearance} ${n.personality}`);
+  const gender = told.gender ?? traits.gender;
+  let spec: VoiceSpec;
+  if (existing && (!gender || specGender(existing) === gender)) spec = existing;
+  else spec = pickVoice({ ...traits, gender }, `${campaignId}:${n.name}`);
+  spec = { ...spec, sure: told.strength >= 2 };
+  if (formatSpec(spec) !== n.voiceId) await db.update(npcs).set({ voiceId: formatSpec(spec) }).where(eq(npcs.id, n.id));
   return spec;
 }
 
@@ -119,13 +130,18 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
     const [n] = await db.select().from(npcs).where(and(eq(npcs.id, req.params.npcId), eq(npcs.campaignId, c.id)));
     if (!n) return reply.code(404).send({ error: "Not found" });
     let spec: VoiceSpec | null;
-    if (body.data.voice === "auto") {
-      // a fresh voice with the same character, different from the current one
-      spec = pickVoice(guessTraits(`${n.appearance} ${n.personality}`), `${c.id}:${n.name}:${Date.now()}`);
+    const current = parseSpec(n.voiceId);
+    if (body.data.voice === "female" || body.data.voice === "male") {
+      spec = { ...pickVoice({ ...guessTraits(`${n.appearance} ${n.personality}`), gender: body.data.voice }, `${c.id}:${n.name}`), sure: true };
+    } else if (body.data.voice === "auto") {
+      // a fresh voice, same gender as now
+      const gender = current ? specGender(current) : guessTraits(`${n.appearance} ${n.personality}`).gender;
+      spec = { ...pickVoice({ ...guessTraits(`${n.appearance} ${n.personality}`), gender }, `${c.id}:${n.name}:${Date.now()}`), sure: true };
     } else {
       spec = parseSpec(body.data.voice);
       const ids = spec?.voice.match(/[a-z]+_[a-z]+/g) ?? [];
       if (!spec || !ids.every((v) => BASE_VOICES.some((b) => b.id === v))) return reply.code(400).send({ error: "Unknown voice" });
+      spec.sure = true;
     }
     await db.update(npcs).set({ voiceId: formatSpec(spec) }).where(eq(npcs.id, n.id));
     return { voice: formatSpec(spec) };

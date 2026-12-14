@@ -110,7 +110,7 @@ export async function createLocation(campaignId: string, spec: LocationSpec, ses
   }
   for (const n of spec.npcs) {
     const guessed = guessTraits(`${n.role} ${n.appearance} ${n.personality}`);
-    const voice = pickVoice({ gender: n.gender ?? guessed.gender, age: n.age ?? guessed.age, timbre: n.timbre ?? guessed.timbre }, `${campaignId}:${n.name}`);
+    const voice = { ...pickVoice({ gender: n.gender ?? guessed.gender, age: n.age ?? guessed.age, timbre: n.timbre ?? guessed.timbre }, `${campaignId}:${n.name}`), sure: n.gender === "male" || n.gender === "female" };
     await db.insert(npcs).values({ campaignId, name: n.name, appearance: n.appearance, personality: `${n.role ? n.role + ". " : ""}${n.personality}`, attitude: n.attitude, homeLocationId: id, currentLocationId: id, voiceId: formatSpec(voice) });
   }
   for (const s of spec.secrets) {
