@@ -11,6 +11,7 @@
   import HeroPanel from "#lib/campaign/HeroPanel.svelte";
   import JournalPanel from "#lib/campaign/JournalPanel.svelte";
   import TablePanel from "#lib/campaign/TablePanel.svelte";
+  import GearPanel from "#lib/campaign/GearPanel.svelte";
   import { narrator } from "#lib/campaign/narrator.svelte.ts";
 
   const id = $derived(page.params.id!);
@@ -19,7 +20,7 @@
   let turns = $state<Turn[]>([]);
   let more = $state(false);
   let loadError = $state("");
-  let tab = $state<"scene" | "hero" | "journal" | "table">("scene");
+  let tab = $state<"scene" | "hero" | "gear" | "journal" | "table">("scene");
   let sheetOpen = $state(false); // mobile side panel
 
   let input = $state("");
@@ -134,7 +135,7 @@
   }
   function act(text: string) { input = text; sheetOpen = false; box?.focus(); }
 
-  const TABS = [["scene", "Scene"], ["hero", "Hero"], ["journal", "Journal"], ["table", "Table"]] as const;
+  const TABS = [["scene", "Scene"], ["hero", "Hero"], ["gear", "Gear"], ["journal", "Journal"], ["table", "Table"]] as const;
 </script>
 
 <svelte:head><title>{c?.name ?? "Campaign"} · Cozy Tavern</title></svelte:head>
@@ -237,6 +238,7 @@
       <div class="pane">
         {#if tab === "scene"}<ScenePanel {c} onAct={act} />
         {:else if tab === "hero" && c.hero}<HeroPanel {c} />
+        {:else if tab === "gear" && c.hero}{#key turns.length}<GearPanel heroId={c.hero.id} {busy} onChange={loadCampaign} />{/key}
         {:else if tab === "journal"}<JournalPanel {c} />
         {:else if tab === "table"}<TablePanel {c} reload={loadCampaign} {busy} />{/if}
       </div>
@@ -322,7 +324,7 @@
   .tiny { padding: 0.15rem 0.5rem; font-size: 0.7rem; }
 
   .side { display: flex; flex-direction: column; min-height: 0; border: 1px solid var(--line); border-radius: 14px; background: linear-gradient(180deg, var(--panel), var(--bg-2)); overflow: hidden; }
-  .tabs { display: grid; grid-template-columns: repeat(4, 1fr); border-bottom: 1px solid var(--line); }
+  .tabs { display: grid; grid-template-columns: repeat(5, 1fr); border-bottom: 1px solid var(--line); }
   .tabs button { background: transparent; color: var(--ink-dim); border: 0; border-radius: 0; justify-content: center; padding: 0.7rem 0.2rem; font-size: 0.72rem; }
   .tabs button.active { color: var(--gold); box-shadow: inset 0 -2px 0 var(--gold); }
   .pane { flex: 1; overflow-y: auto; padding: 1rem; }
@@ -330,7 +332,7 @@
 
   @media (max-width: 900px) {
     .play { grid-template-columns: 1fr; padding: 0.5rem; gap: 0; height: calc(100dvh - 3.3rem - env(safe-area-inset-top)); margin: -1.5rem -1rem -4rem; grid-template-rows: minmax(0, 1fr) auto; }
-    .mobile-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.3rem; padding-top: 0.4rem; }
+    .mobile-tabs { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.3rem; padding-top: 0.4rem; }
     .mobile-tabs button { justify-content: center; padding: 0.4rem 0.2rem; font-size: 0.68rem; }
     .side { position: fixed; left: 0; right: 0; bottom: 0; height: 78dvh; z-index: 40; border-radius: 16px 16px 0 0; transform: translateY(105%); transition: transform 0.25s ease; padding-bottom: env(safe-area-inset-bottom); }
     .side.open { transform: none; }

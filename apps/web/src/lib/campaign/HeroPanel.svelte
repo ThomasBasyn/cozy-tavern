@@ -62,7 +62,7 @@
 <div class="line"><span>Coins</span><small>{coins(s.coinsCp)}</small></div>
 {#if c.xpMode === "xp"}<div class="line"><span>Experience</span><small>{s.xp ?? 0} XP</small></div>{/if}
 <div class="inv">{#each s.inventory as i (i.id)}<span class:eq={!!i.slot}>{i.name}{i.qty > 1 ? ` ×${i.qty}` : ""}</span>{/each}</div>
-<a class="full" href="/heroes/{h.id}">Full hero sheet & equipment →</a>
+<a class="full" href="/heroes/{h.id}">Full hero sheet →</a>
 
 <style>
   .top { display: flex; gap: 0.7rem; align-items: center; margin-bottom: 0.7rem; }

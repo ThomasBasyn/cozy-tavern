@@ -5,6 +5,7 @@ import { db } from "../db/client.js";
 import { characters, campaignCharacters } from "../db/schema.js";
 import { requireAuth } from "../lib/auth.js";
 import { buildSchema, deriveSheet, finalScores, type Build } from "../game/character.js";
+import { isBusy } from "../game/turn.js";
 import { SLOTS, deriveHeroSheet, equip, initialState, slotsFor, type HeroState, type Slot } from "../game/hero.js";
 import { creatorOptions } from "../game/creator-options.js";
 
@@ -115,6 +116,9 @@ export async function heroRoutes(app: FastifyInstance): Promise<void> {
     if (!body.success) return reply.code(400).send({ error: "Invalid request" });
     const row = await own(req.params.id, req.user!.id, "hero");
     if (!row) return reply.code(404).send({ error: "Hero not found" });
+    // the turn in progress saves the hero when it ends and would undo this change
+    const inCampaign = (row.state as unknown as HeroState).campaignId;
+    if (inCampaign && isBusy(inCampaign)) return reply.code(409).send({ error: "The DM is still answering. Change your gear when the turn is done." });
     let state: HeroState;
     try {
       state = equip(row.state as unknown as HeroState, body.data.itemId, body.data.slot as Slot | null);

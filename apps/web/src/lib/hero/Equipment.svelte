@@ -140,6 +140,8 @@
 <style>
   .equip { display: grid; grid-template-columns: 280px 1fr; gap: 1rem; }
   @media (max-width: 760px) { .equip { grid-template-columns: 1fr; } }
+  /* inside a narrow container (the side panel while playing) */
+  @container (max-width: 620px) { .equip { grid-template-columns: 1fr; } }
   section { background: #17110c; border: 1px solid var(--line); border-radius: 10px; padding: 0.9rem; }
   h4 { font-family: var(--font-display); color: var(--gold-2); font-size: 0.75rem; letter-spacing: 0.1em; text-transform: uppercase; margin: 0 0 0.6rem; }
   .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.45rem; }
