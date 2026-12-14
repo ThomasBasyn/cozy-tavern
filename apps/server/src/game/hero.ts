@@ -20,6 +20,8 @@ export interface HeroState {
   stable?: boolean;
   dead?: boolean;
   xp?: number;
+  /** milestones reached that haven't been spent on a level-up yet */
+  levelUps?: number;
   slotsUsed?: Record<string, number>;
   hitDiceUsed?: number;
   exhaustion?: number;

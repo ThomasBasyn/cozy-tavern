@@ -15,6 +15,12 @@
   <div><h3>{h.name}</h3><small class="muted">{sh.summary.startsWith(`${h.name} · `) ? sh.summary.slice(h.name.length + 3) : sh.summary}</small></div>
 </div>
 
+{#if h.levelUp.canLevel}
+  <a class="lvlup" href="/heroes/{h.id}/level-up?back=/campaigns/{c.id}">✦ Level up to {h.levelUp.nextLevel}</a>
+{:else if c.xpMode === "xp" && h.levelUp.xpNext}
+  <div class="xpbar" title={h.levelUp.reason}><div style="width: {Math.min(100, Math.round((h.levelUp.xp / h.levelUp.xpNext) * 100))}%"></div><small>{h.levelUp.xp} / {h.levelUp.xpNext} XP</small></div>
+{/if}
+
 <div class="hpbox" class:dying={s.hp === 0}>
   <div class="row" style="justify-content: space-between"><span class="lbl">Hit points</span><strong>{s.hp}<small>/{sh.hp.max}</small>{#if s.tempHp} <small class="temp">+{s.tempHp}</small>{/if}</strong></div>
   <div class="bar" class:blocked={s.hp <= sh.hp.max / 3}><div style="width: {Math.round((s.hp / sh.hp.max) * 100)}%"></div></div>
@@ -65,6 +71,11 @@
 <a class="full" href="/heroes/{h.id}">Full hero sheet →</a>
 
 <style>
+  .lvlup { display: block; text-align: center; margin-bottom: 0.8rem; padding: 0.55rem; border-radius: 10px; text-decoration: none; font-family: var(--font-display); letter-spacing: 0.06em; color: #2b1d0e; background: linear-gradient(180deg, #f3dc9e, #c89a4c); box-shadow: 0 0 16px #f0d68a66; animation: lv 1.8s ease-in-out infinite; }
+  @keyframes lv { 50% { box-shadow: 0 0 26px #f0d68acc; } }
+  .xpbar { position: relative; height: 1.1rem; border: 1px solid var(--line); border-radius: 99px; overflow: hidden; margin-bottom: 0.8rem; background: #120d0a; }
+  .xpbar div { height: 100%; background: linear-gradient(90deg, #6d5427, var(--gold-dim)); }
+  .xpbar small { position: absolute; inset: 0; display: grid; place-items: center; font-size: 0.7rem; color: var(--ink); }
   .top { display: flex; gap: 0.7rem; align-items: center; margin-bottom: 0.7rem; }
   h3 { margin: 0; }
   h4 { font-family: var(--font-display); font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--gold-2); margin: 1rem 0 0.35rem; font-weight: 600; }

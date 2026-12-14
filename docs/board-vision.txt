@@ -1,0 +1,33 @@
+COZY TAVERN - BOARD VISION (from Thomas, 14 Dec 2026)
+=====================================================
+
+To build after level-up and long-term memory.
+
+1. Vision rules
+   - The hero only sees what is in their vision. Use the character's senses
+     (normal sight, darkvision range, light sources, blindness) from the sheet.
+   - Tiles outside vision are hidden (fog of war). Tiles seen before stay
+     remembered but dimmed.
+   - Walls, doors and obstacles block line of sight.
+
+2. Movement
+   - You can only move as far as your speed allows (5 ft per square,
+     diagonals also 5 ft per SRD 5.2). Difficult terrain costs double.
+
+3. A board per location, made once with our own tileset, then canon
+   (it never changes unless the story changes it, like the locations).
+
+4. Zoom levels (layers of depth), the story and map adapt to each other:
+   - Room / building   (inside the tavern)
+   - Town / street     (the whole street or city)
+   - Region            (the area around the city: villages, towns, mountains)
+   - World             (the whole world map)
+   Each layer has its own tileset. Distances and travel time follow the layer.
+
+5. Combat on the board: initiative, actions, range and line of sight checked
+   in code, enemies act from their stat blocks, the DM narrates.
+
+Open questions to settle before building:
+   - Board always visible, or only in fights and exploration scenes?
+   - Look: hand-drawn warm style like the rest of the app, or crisp tiles?
+   - iPhone: separate full-screen board view?

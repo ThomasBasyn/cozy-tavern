@@ -5,6 +5,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { campaigns, dmPersonas, npcs, settings, turns } from "../db/schema.js";
 import { requireAuth } from "../lib/auth.js";
+import { embeddingsStatus } from "../ai/memory.js";
 import {
   BASE_VOICES, TtsError, formatSpec, genderFromStory, guessTraits, parseSpec, pickVoice, segmentNarration, specGender, synthesize, ttsStatus,
   type Segment, type VoiceSpec,
@@ -72,6 +73,7 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
   };
 
   app.get("/api/tts/status", async () => ttsStatus());
+  app.get("/api/memory/status", async () => embeddingsStatus());
 
   app.get("/api/tts/voices", async () => ({
     voices: BASE_VOICES.map((v) => ({ id: v.id, gender: v.gender, accent: v.accent, tags: v.tags })),

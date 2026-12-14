@@ -81,6 +81,12 @@
   let open = $state<string | null>(null);
   const PERS: [string, string][] = [["traits", "Personality traits"], ["ideals", "Ideals"], ["bonds", "Bonds"], ["flaws", "Flaws"], ["mannerisms", "Mannerisms"], ["voice", "Voice"], ["fears", "Fears"], ["goals", "Goals"], ["quirks", "Quirks"]];
   const LOOK: [string, string][] = [["age", "Age"], ["height", "Height"], ["weight", "Weight"], ["build", "Build"], ["eyes", "Eyes"], ["hair", "Hair"], ["skin", "Skin"], ["distinguishing", "Distinguishing features"], ["attire", "Clothing & style"]];
+
+  let canLevel = $state(false);
+  $effect(() => {
+    if (!hero?.id) return;
+    api<{ status: { canLevel: boolean } }>(`/api/heroes/${hero.id}/level-up`).then((r) => (canLevel = r.status.canLevel)).catch(() => {});
+  });
 </script>
 
 {#if error}
@@ -94,6 +100,7 @@
       <p class="muted"><em>Level {s.level} {subtitle}</em>{hero.archived ? " · archived" : ""}</p>
     </div>
     <div class="acts">
+      {#if canLevel}<a class="btn level" href="/heroes/{hero.id}/level-up">Level up!</a>{/if}
       {#if hero.state.campaignId}<a class="btn" href="/campaigns/{hero.state.campaignId}">Continue adventure</a>
       {:else if !hero.state.dead}<a class="btn" href="/campaigns/new?hero={hero.id}">Start a campaign</a>{/if}
       <button class="ghost" onclick={startEdit}>Edit story</button>
@@ -272,6 +279,8 @@
 {/if}
 
 <style>
+  .btn.level { box-shadow: 0 0 16px #f0d68a88; animation: lvl 1.8s ease-in-out infinite; }
+  @keyframes lvl { 50% { box-shadow: 0 0 26px #f0d68acc; } }
   .backdrop { position: fixed; inset: 0; z-index: 200; background: #000b; display: grid; place-items: center; padding: 1rem; }
   .modal { width: min(460px, 100%); border-color: #c4553f88; }
   .modal h2 { color: #f0b3a6; }

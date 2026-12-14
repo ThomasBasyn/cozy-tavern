@@ -150,6 +150,7 @@
       <div class="bar-top">
         <a class="back" href="/campaigns" aria-label="All campaigns">‹</a>
         <div class="title"><strong>{c.name}</strong><small>{c.location?.name ?? "Somewhere unknown"}{c.persona ? ` · ${c.persona.name}` : ""}</small></div>
+        {#if hero?.levelUp.canLevel}<a class="lv-pill" href="/heroes/{hero.id}/level-up?back=/campaigns/{c.id}">✦ Level up</a>{/if}
         {#if hero}<button class="hp-pill" class:low={hero.state.hp <= hero.sheet.hp.max / 3} onclick={() => { tab = "hero"; sheetOpen = true; }}>♥ {hero.state.hp}/{hero.sheet.hp.max}</button>{/if}
       </div>
 
@@ -260,6 +261,7 @@
   .title { display: flex; flex-direction: column; min-width: 0; flex: 1; }
   .title strong { font-family: var(--font-display); color: var(--gold); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .title small { color: var(--ink-faint); font-size: 0.8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lv-pill { font-family: var(--font-display); font-size: 0.72rem; letter-spacing: 0.05em; text-decoration: none; color: #2b1d0e; background: linear-gradient(180deg, #f3dc9e, #c89a4c); border-radius: 99px; padding: 0.2rem 0.7rem; box-shadow: 0 0 12px #f0d68a88; white-space: nowrap; }
   .hp-pill { background: transparent; color: #c8e0bb; border: 1px solid #7fa86b66; border-radius: 99px; padding: 0.2rem 0.7rem; font-size: 0.78rem; }
   .hp-pill.low { color: #f0b3a6; border-color: #c4553f88; animation: pulse 1.6s infinite; }
   @keyframes pulse { 50% { box-shadow: 0 0 10px #c4553f66; } }

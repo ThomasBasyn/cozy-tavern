@@ -17,7 +17,7 @@ function parseBuild(raw: unknown): { ok: true; build: Build } | { ok: false; err
   return { ok: true, build: r.data };
 }
 
-function rowValues(b: Build, sheet: ReturnType<typeof deriveSheet>) {
+export function rowValues(b: Build, sheet: ReturnType<typeof deriveSheet>) {
   return {
     name: b.name,
     species: b.species || "-",

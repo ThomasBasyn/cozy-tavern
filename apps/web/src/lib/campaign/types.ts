@@ -20,6 +20,7 @@ export interface CampaignView {
   persona: { id: string; name: string } | null; costUsd: number;
   hero: null | {
     id: string; name: string;
+    levelUp: { canLevel: boolean; nextLevel: number; reason: string; xp: number; xpNext: number | null; pending: number };
     build: { name: string; className: string; level: number; pronouns: string };
     state: { hp: number; tempHp: number; coinsCp: number; xp?: number; dead?: boolean; stable?: boolean; deathSaves?: { successes: number; failures: number }; slotsUsed?: Record<string, number>; hitDiceUsed?: number; conditions?: string[]; exhaustion?: number; inventory: { id: string; name: string; qty: number; slot: string | null }[] };
     sheet: {

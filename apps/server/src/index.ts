@@ -18,6 +18,7 @@ import { heroRoutes } from "./routes/heroes.js";
 import { campaignRoutes } from "./routes/campaigns.js";
 import { voiceRoutes } from "./routes/voice.js";
 import { ensurePersonas } from "./game/personas.js";
+import { indexAllCampaigns } from "./ai/memory.js";
 import { ensureModelDefaults, AiError } from "./ai/openrouter.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -37,6 +38,8 @@ async function main(): Promise<void> {
   await runMigrations();
   await ensureModelDefaults();
   await ensurePersonas();
+  // catch up long-term memory in the background (the memory server may still be starting)
+  setTimeout(() => { indexAllCampaigns().catch(() => {}); }, 20_000);
   app.log.info("Migrations up to date.");
 
   await app.register(fastifyCompress, { global: true, threshold: 2048 });

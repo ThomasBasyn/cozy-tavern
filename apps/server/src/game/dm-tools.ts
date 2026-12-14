@@ -100,6 +100,7 @@ export const DM_TOOLS: ToolDef[] = [
     items_lost: { type: "array", items: { type: "object", properties: { name: { type: "string" }, qty: { type: "integer", minimum: 1 } }, required: ["name"], additionalProperties: false } },
     coins_delta_cp: { type: "integer", description: "Coins gained (+) or spent (-) in copper pieces: 1 gp = 100 cp." },
     xp: { type: "integer", minimum: 0, description: "XP earned this turn (0 if none)." },
+    milestone: { type: "boolean", description: "Milestone campaigns only: true when the hero just achieved something big enough in the story to level up." },
     minutes_passed: { type: "integer", minimum: 0 },
   }, ["mood", "summary"]),
 ];
@@ -363,6 +364,7 @@ export const finishSchema = z.object({
   items_lost: z.array(z.object({ name: z.string(), qty: z.number().int().min(1).default(1) })).default([]),
   coins_delta_cp: z.number().int().default(0),
   xp: z.number().int().min(0).default(0),
+  milestone: z.boolean().default(false),
   minutes_passed: z.number().int().min(0).default(0),
 });
 export type FinishPayload = z.infer<typeof finishSchema>;

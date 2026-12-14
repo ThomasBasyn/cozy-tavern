@@ -155,7 +155,12 @@ The creator walks through 10 steps: Concept, Species, Class, Background, Abiliti
 **Memory.**
 - Every 10 DM turns a cheap model folds the story into a rolling summary.
 - *End session* writes a recap to the chronicle.
-- Long-term vector memory comes in phase 2.
+- **Long-term memory:** every turn, fact, NPC memory and recap is stored as a vector (bge-small-en-v1.5, served locally by Hugging Face Text Embeddings Inference, free). Each turn the DM receives the old moments most relevant to what is happening now, so a promise from session 3 can come back in session 40. Promises, debts, secrets and recaps weigh a little more. If the memory server is down the game goes on, and missed items are indexed later.
+
+**Levelling up.**
+- Milestone campaigns: the DM marks a milestone when the hero achieves something big; XP campaigns: XP from the DM, with a progress bar in the Hero tab.
+- A glowing *Level up* button appears in the play screen and on the hero page. You only pick what's new at that level (subclass, ASI or feat, spells, invocations, masteries, expertise); everything chosen before stays locked, and the server checks the rules.
+- Rolled hit points are rolled on the server. `apps/server/test/level-up.test.ts` levels every class from 1 to 20.
 
 **Out of character.** Switch the composer to OOC to ask the DM about rules, your hero or the story so far, without advancing time.
 
@@ -206,7 +211,7 @@ All dice are rolled in code using `crypto.randomInt`. The LLM never decides a ro
 ## Roadmap
 
 1. **MVP** (done): character creation, AI DM chat, rules engine, persistent locations, cost tracking (steps 1a–1e)
-2. Board + tokens, combat, memory, journal
+2. Board + tokens with fog of war and zoom levels (room → town → region → world), full combat (see `docs/board-vision.txt`); level up and long-term memory are done
 3. Portraits and scene images (voice with Kokoro was pulled forward and is done)
 4. Multiple campaigns, companions, campaign packs, achievements, music
 5. Multiplayer

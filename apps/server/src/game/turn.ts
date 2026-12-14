@@ -15,6 +15,8 @@ import {
   campaigns, campaignCharacters, characters, dmPersonas, facts, gameSessions, houseRules, journalEntries, locationConnections,
   npcMemories, npcs, questUpdates, quests, rolls, steeringNotes, turns,
 } from "../db/schema.js";
+import { levelForXp } from "@cozytavern/rules";
+import { indexCampaign, recall, type Recalled } from "../ai/memory.js";
 import { chat, chatStream, AiError, type ChatMessage, type ToolCall } from "../ai/openrouter.js";
 import { buildSchema, type Build } from "./character.js";
 import { deriveHeroSheet, type HeroState, type InvItem } from "./hero.js";
@@ -104,7 +106,7 @@ function heroBlock(build: Build, state: HeroState, sheet: ReturnType<typeof deri
   ].filter(Boolean).join("\n");
 }
 
-async function buildContext(play: NonNullable<Awaited<ReturnType<typeof loadPlay>>>, locationId: string | null, foes: Foe[]) {
+async function buildContext(play: NonNullable<Awaited<ReturnType<typeof loadPlay>>>, locationId: string | null, foes: Foe[], recallQuery = "") {
   const { campaign: c, build, state } = play;
   const sheet = deriveHeroSheet(build, state);
   const [persona] = c.dmPersonaId ? await db.select().from(dmPersonas).where(eq(dmPersonas.id, c.dmPersonaId)) : [];
@@ -125,12 +127,22 @@ async function buildContext(play: NonNullable<Awaited<ReturnType<typeof loadPlay
   }
   const companions = await db.select().from(npcs).where(and(eq(npcs.campaignId, c.id), eq(npcs.isCompanion, true), eq(npcs.alive, true)));
 
+  // long-term memory: older moments that matter for what happens now
+  let memories: Recalled[] = [];
+  if (recallQuery.trim()) {
+    const recent = await db.select({ id: turns.id }).from(turns).where(eq(turns.campaignId, c.id)).orderBy(desc(turns.createdAt)).limit(HISTORY_TURNS);
+    const query = [recallQuery, canon?.name, ...(canon?.npcs.map((n) => n.name) ?? []), ...companions.map((n) => n.name)].filter(Boolean).join(" · ");
+    memories = await recall(c.id, query, recent.map((r) => r.id)).catch(() => []);
+  }
+
   const system = [
     DM_RULES,
     persona ? `YOUR STYLE (${persona.name}): ${persona.stylePrompt}` : "",
     RATING[c.contentRating] ?? RATING.standard,
     c.tone ? `TONE: ${c.tone}` : "",
-    c.xpMode === "milestone" ? "PROGRESSION: milestone. Give xp 0; the player levels up at story milestones." : "PROGRESSION: XP. Award SRD XP for defeated foes and solved challenges via finish_turn.xp.",
+    c.xpMode === "milestone"
+      ? "PROGRESSION: milestone. Give xp 0. Set finish_turn.milestone = true only when the hero completes something big in the story (a major quest step, a hard-won alliance, surviving a great danger); not for small wins. Pace it to the story, roughly once every few sessions."
+      : "PROGRESSION: XP. Award SRD XP for defeated foes and solved challenges via finish_turn.xp.",
     rules.length ? `HOUSE RULES (always follow):\n${rules.map((r) => `- ${r.text}`).join("\n")}` : "",
     steer.length ? `THE PLAYER'S WISHES FOR THE STORY (steer gently, don't break immersion):\n${steer.map((s) => `- ${s.text}`).join("\n")}` : "",
   ].filter(Boolean).join("\n\n");
@@ -140,6 +152,7 @@ async function buildContext(play: NonNullable<Awaited<ReturnType<typeof loadPlay
     `WORLD NOTES (canon):\n${c.worldNotes || c.settingPrompt}`,
     `IN-GAME TIME: day ${c.inGameTime.day}, ${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}. Session ${c.currentSessionNo}.`,
     c.rollingSummary ? `STORY SO FAR:\n${c.rollingSummary}` : "",
+    memories.length ? `MEMORIES FROM EARLIER IN THE CAMPAIGN (true; use them when they matter, keep people and promises consistent):\n${memories.map((m) => `- ${m.text}`).join("\n")}` : "",
     canon ? canonText(canon) : "LOCATION: none yet. Call enter_location with new_place to establish where the hero is.",
     npcBlock,
     companions.length ? `COMPANIONS travelling with the hero: ${companions.map((n) => `${n.name} (${n.personality})`).join("; ")}` : "",
@@ -221,7 +234,7 @@ export async function playTurn(campaignId: string, userId: string, input: TurnIn
 
     const foes: Foe[] = structuredClone(c.scene?.foes ?? []);
     let locationId = c.currentLocationId;
-    const ctxData = await buildContext(play, locationId, foes);
+    const ctxData = await buildContext(play, locationId, foes, input.kind === "start" ? "" : input.text);
     const history = input.kind === "start" ? [] : await recentHistory(c.id);
     const playerText = input.kind === "start"
       ? "[The adventure begins. Set the opening scene from the OPENING SITUATION in the world notes and the canon location. Introduce the hero in that place, give a reason to act, and end at a moment of choice.]"
@@ -364,7 +377,8 @@ export async function playTurn(campaignId: string, userId: string, input: TurnIn
     });
 
     // memory upkeep after the reply is complete (doesn't block the player)
-    maybeSummarize(c.id).catch((e) => console.error("summary failed:", (e as Error).message));
+    maybeSummarize(c.id).catch((e) => console.error("summary failed:", (e as Error).message))
+      .finally(() => indexCampaign(c.id).catch((e) => console.warn("memory indexing failed:", (e as Error).message)));
   } finally {
     busy.delete(campaignId);
   }
@@ -531,7 +545,16 @@ async function applyFinish(play: NonNullable<Awaited<ReturnType<typeof loadPlay>
     s.coinsCp = Math.max(0, s.coinsCp + f.coins_delta_cp);
     lines.push(`${f.coins_delta_cp > 0 ? "+" : "-"}${fmtCoins(Math.abs(f.coins_delta_cp))}`);
   }
-  if (f.xp && c.xpMode === "xp") { s.xp = (s.xp ?? 0) + f.xp; lines.push(`+${f.xp} XP`); }
+  if (f.xp && c.xpMode === "xp") {
+    const beforeLvl = levelForXp(s.xp ?? 0);
+    s.xp = (s.xp ?? 0) + f.xp;
+    lines.push(`+${f.xp} XP`);
+    if (levelForXp(s.xp) > beforeLvl && levelForXp(s.xp) > play.build.level) lines.push("Level up available!");
+  }
+  if (f.milestone && c.xpMode === "milestone" && play.build.level + (s.levelUps ?? 0) < 20) {
+    s.levelUps = (s.levelUps ?? 0) + 1;
+    lines.push("Milestone reached: level up available!");
+  }
   return { lines };
 }
 
@@ -557,7 +580,7 @@ async function saveHero(play: NonNullable<Awaited<ReturnType<typeof loadPlay>>>)
 
 async function oocTurn(play: NonNullable<Awaited<ReturnType<typeof loadPlay>>>, userId: string, question: string, emit: Emit) {
   const c = play.campaign;
-  const ctx = await buildContext(play, c.currentLocationId, structuredClone(c.scene?.foes ?? []));
+  const ctx = await buildContext(play, c.currentLocationId, structuredClone(c.scene?.foes ?? []), question);
   const history = await recentHistory(c.id);
   let answer = "";
   await chatStream({
@@ -631,5 +654,6 @@ export async function endSession(campaignId: string): Promise<{ recap: string; n
   await db.update(gameSessions).set({ endedAt: new Date(), recap }).where(eq(gameSessions.id, session.id));
   await db.insert(journalEntries).values({ campaignId: c.id, sessionNo: c.currentSessionNo, kind: "recap", text: recap });
   await db.update(campaigns).set({ currentSessionNo: c.currentSessionNo + 1 }).where(eq(campaigns.id, c.id));
+  indexCampaign(c.id).catch(() => 0);
   return { recap, next: c.currentSessionNo + 1 };
 }

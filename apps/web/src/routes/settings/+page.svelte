@@ -137,6 +137,8 @@
     });
   }
 
+  let mem = $state<{ ok: boolean } | null>(null);
+  $effect(() => { api<{ ok: boolean }>("/api/memory/status").then((r) => (mem = r)).catch(() => (mem = { ok: false })); });
   let tts = $state<{ ok: boolean; voices: number; error?: string } | null>(null);
   $effect(() => { api<{ ok: boolean; voices: number; error?: string }>("/api/tts/status").then((r) => (tts = r)).catch((e) => (tts = { ok: false, voices: 0, error: e.message })); });
   function testVoice() {
@@ -299,6 +301,8 @@
       Voice server (Kokoro):
       {#if tts === null}checking…{:else if tts.ok}<span style="color: var(--green)">online</span>, {tts.voices} voices{:else}<span style="color: var(--red)">offline</span> ({tts.error}){/if}
       {#if tts?.ok}<button class="ghost" style="margin-left: 0.6rem; padding: 0.2rem 0.7rem; font-size: 0.7rem" onclick={testVoice}>Test voice</button>{/if}
+      <br />Memory server (embeddings):
+      {#if mem === null}checking…{:else if mem.ok}<span style="color: var(--green)">online</span>{:else}<span style="color: var(--red)">offline</span> (the DM still plays, but forgets older details){/if}
     </p>
     <div class="row" style="margin-top: 1rem"><button onclick={saveGeneral}>Save</button>
       {#if notice?.where === "general"}<span class="msg {notice.kind}" style="margin: 0">{notice.text}</span>{/if}</div>

@@ -69,6 +69,9 @@ export function emptyBuild(): Build {
   };
 }
 
+/** Steps shown while levelling up (the rest of the character is fixed). */
+export const LEVELUP_STEPS = ["class", "abilities", "skills", "spells", "review"];
+
 export const STEPS = [
   { key: "concept", label: "Concept" },
   { key: "species", label: "Species" },
@@ -87,6 +90,10 @@ export function emptyFeat(feat: string): FeatChoice {
 }
 
 class CreatorState {
+  /** "template" = the normal creator; "levelup" = a hero gaining a level (only new choices). */
+  mode = $state<"template" | "levelup">("template");
+  heroId = $state<string | null>(null);
+  locked = $state<string[]>([]);
   options = $state<Options | null>(null);
   build = $state<Build>(emptyBuild());
   sheet = $state<Sheet | null>(null);
@@ -103,6 +110,9 @@ class CreatorState {
   }
 
   reset(build?: Build, id: string | null = null) {
+    this.mode = "template";
+    this.heroId = null;
+    this.locked = [];
     this.build = { ...emptyBuild(), ...(build ?? {}) };
     this.id = id;
     this.step = "concept";
@@ -112,12 +122,30 @@ class CreatorState {
     this.refresh(0);
   }
 
+  /** Start levelling a hero up: the draft is their build at the next level. */
+  startLevelUp(heroId: string, draft: Build, sheet: Sheet) {
+    this.mode = "levelup";
+    this.heroId = heroId;
+    this.locked = [];
+    this.build = { ...emptyBuild(), ...draft };
+    this.id = null;
+    this.sheet = sheet;
+    this.step = "class";
+    this.dirty = false;
+    this.error = "";
+  }
+
   /** Debounced live preview from the server. */
   refresh(delay = 250) {
     if (this.#timer) clearTimeout(this.#timer);
     this.#timer = setTimeout(async () => {
       const seq = ++this.#seq;
       try {
+        if (this.mode === "levelup") {
+          const r = await api<{ sheet: Sheet; locked: string[] }>(`/api/heroes/${this.heroId}/level-up/preview`, { method: "POST", json: { build: $state.snapshot(this.build) } });
+          if (seq === this.#seq) { this.sheet = r.sheet; this.locked = r.locked; this.error = ""; }
+          return;
+        }
         const r = await api<{ sheet: Sheet }>("/api/characters/preview", { method: "POST", json: { build: $state.snapshot(this.build) } });
         if (seq === this.#seq) { this.sheet = r.sheet; this.error = ""; }
       } catch (e) {
@@ -138,6 +166,7 @@ class CreatorState {
     try {
       const r = await api<{ build: Build; sheet: Sheet }>("/api/characters/autocomplete", { method: "POST", json: { build: $state.snapshot(this.build) } });
       this.build = r.build; this.sheet = r.sheet; this.dirty = true;
+      if (this.mode === "levelup") this.refresh(0);
     } catch (e) { this.error = (e as Error).message; } finally { this.busy = false; }
   }
 

@@ -2,7 +2,9 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { and, desc, eq } from "drizzle-orm";
 import { db } from "../db/client.js";
-import { characters, campaignCharacters } from "../db/schema.js";
+import { characters, campaignCharacters, campaigns } from "../db/schema.js";
+import { levelUpIssues, levelUpStatus, mergeLevelUp, previewLevelUp } from "../game/level-up.js";
+import { rowValues } from "./characters.js";
 import { requireAuth } from "../lib/auth.js";
 import { buildSchema, deriveSheet, finalScores, type Build } from "../game/character.js";
 import { isBusy } from "../game/turn.js";
@@ -109,6 +111,65 @@ export async function heroRoutes(app: FastifyInstance): Promise<void> {
     const row = await own(req.params.id, req.user!.id, "hero");
     if (!row) return reply.code(404).send({ error: "Hero not found" });
     return heroPayload(row);
+  });
+
+  /* ------------------------------------------------------------ level up */
+
+  const xpModeOf = async (state: HeroState) => {
+    if (!state.campaignId) return null;
+    const [c] = await db.select({ xpMode: campaigns.xpMode }).from(campaigns).where(eq(campaigns.id, state.campaignId));
+    return (c?.xpMode as "xp" | "milestone" | undefined) ?? null;
+  };
+
+  /** Can this hero level up, and a draft to start from. */
+  app.get<{ Params: { id: string } }>("/api/heroes/:id/level-up", async (req, reply) => {
+    const row = await own(req.params.id, req.user!.id, "hero");
+    if (!row) return reply.code(404).send({ error: "Hero not found" });
+    const build = buildSchema.parse(row.build);
+    const state = row.state as unknown as HeroState;
+    const status = levelUpStatus(build, state, await xpModeOf(state));
+    return { status, ...(status.canLevel ? previewLevelUp(build, { ...build, level: build.level + 1 }) : {}) };
+  });
+
+  app.post<{ Params: { id: string } }>("/api/heroes/:id/level-up/preview", async (req, reply) => {
+    const row = await own(req.params.id, req.user!.id, "hero");
+    if (!row) return reply.code(404).send({ error: "Hero not found" });
+    const draft = (req.body as { build?: unknown } | null)?.build ?? {};
+    try {
+      return previewLevelUp(buildSchema.parse(row.build), draft);
+    } catch (e) {
+      return reply.code(400).send({ error: (e as Error).message });
+    }
+  });
+
+  app.post<{ Params: { id: string } }>("/api/heroes/:id/level-up", async (req, reply) => {
+    const row = await own(req.params.id, req.user!.id, "hero");
+    if (!row) return reply.code(404).send({ error: "Hero not found" });
+    const old = buildSchema.parse(row.build);
+    const state = row.state as unknown as HeroState;
+    if (state.campaignId && isBusy(state.campaignId)) return reply.code(409).send({ error: "The DM is still answering. Level up when the turn is done." });
+    const status = levelUpStatus(old, state, await xpModeOf(state));
+    if (!status.canLevel) return reply.code(409).send({ error: status.reason });
+    let merged;
+    try { merged = mergeLevelUp(old, (req.body as { build?: unknown } | null)?.build ?? {}); }
+    catch (e) { return reply.code(400).send({ error: (e as Error).message }); }
+    const issues = levelUpIssues(merged.build);
+    if (issues.length) return reply.code(400).send({ error: `Not finished yet: ${issues[0]!.message}`, issues });
+
+    const before = deriveSheet(old);
+    const sheet = deriveSheet(merged.build);
+    const gain = sheet.hp.max - before.hp.max;
+    const next: HeroState = {
+      ...state,
+      hp: state.dead ? state.hp : Math.min(sheet.hp.max, state.hp + Math.max(0, gain)),
+      levelUps: Math.max(0, (state.levelUps ?? 0) - 1),
+      deeds: [...(state.deeds ?? []), { title: `Reached level ${merged.build.level}`, text: `Gained ${gain} hit points.`, at: new Date().toISOString() }],
+    };
+    const [updated] = await db.update(characters).set({
+      ...rowValues(merged.build, sheet), complete: true, state: next as unknown as Record<string, unknown>, updatedAt: new Date(),
+    }).where(eq(characters.id, row.id)).returning();
+    await db.update(campaignCharacters).set({ level: merged.build.level, hpMax: sheet.hp.max, hp: next.hp }).where(eq(campaignCharacters.characterId, row.id));
+    return { ...heroPayload(updated!), hpGain: gain };
   });
 
   app.post<{ Params: { id: string } }>("/api/heroes/:id/equip", async (req, reply) => {

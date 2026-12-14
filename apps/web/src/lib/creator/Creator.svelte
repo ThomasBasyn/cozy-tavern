@@ -1,7 +1,11 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { tick } from "svelte";
-  import { creator, STEPS } from "./state.svelte.ts";
+  import { creator, STEPS as ALL_STEPS, LEVELUP_STEPS } from "./state.svelte.ts";
+
+  /** Called after a successful level-up (level-up mode only). */
+  let { onLevelUp }: { onLevelUp?: (hpGain: number) => void } = $props();
+  const STEPS = $derived(creator.mode === "levelup" ? ALL_STEPS.filter((s) => LEVELUP_STEPS.includes(s.key)) : [...ALL_STEPS]);
   import { api } from "../api.ts";
   import SheetView from "./SheetView.svelte";
   import StepConcept from "./StepConcept.svelte";
@@ -32,6 +36,14 @@
       const r = await api<{ heroId: string }>(`/api/characters/${id}/finalize`, { method: "POST" });
       goto(`/heroes/${r.heroId}`);
     } catch (e) { creator.error = (e as Error).message; }
+  }
+
+  async function levelUp() {
+    creator.busy = true; creator.error = "";
+    try {
+      const r = await api<{ hpGain: number }>(`/api/heroes/${creator.heroId}/level-up`, { method: "POST", json: { build: $state.snapshot(creator.build) } });
+      onLevelUp?.(r.hpGain);
+    } catch (e) { creator.error = (e as Error).message; } finally { creator.busy = false; }
   }
 
   async function save() {
@@ -72,6 +84,13 @@
               <ul>{#each creator.sheet.issues as i, n (n)}<li><button class="link" onclick={() => go(i.step === "languages" ? "skills" : i.step)}>{i.message}</button></li>{/each}</ul>
               <button class="ghost" onclick={() => creator.autocomplete()} disabled={creator.busy}>Fill these in for me</button>
             </div>
+          {:else if creator.mode === "levelup"}
+            <div class="msg ok">Everything checks out for level {creator.build.level}.
+              <div class="row" style="margin-top: 0.6rem">
+                <button onclick={levelUp} disabled={creator.busy}>{creator.busy ? "Levelling up…" : `Become level ${creator.build.level}`}</button>
+                <span class="small">This can't be undone.</span>
+              </div>
+            </div>
           {:else}
             <div class="msg ok">Everything checks out. This character follows the SRD 5.2 rules.
               <div class="row" style="margin-top: 0.6rem">
@@ -84,6 +103,7 @@
         {/if}
       {/if}
 
+      {#if creator.locked.length}<div class="msg warn">When you level up you can't change {creator.locked.join(", ")}. Those keep their old value.</div>{/if}
       {#if creator.error}<div class="msg error">{creator.error}</div>{/if}
       {#if saved}<div class="msg ok">{saved}</div>{/if}
 
@@ -91,7 +111,11 @@
         <button class="ghost" disabled={idx === 0} onclick={() => go(STEPS[idx - 1]!.key)}>Back</button>
         {#if idx < STEPS.length - 1}<button class="ghost" onclick={() => go(STEPS[idx + 1]!.key)}>Next</button>{/if}
         <span style="flex: 1"></span>
+        {#if creator.mode === "levelup"}
+          {#if idx < STEPS.length - 1}<button onclick={() => go("review")}>Review</button>{/if}
+        {:else}
         <button onclick={save} disabled={creator.busy || !creator.build.name?.trim()}>{creator.id ? "Save changes" : "Save character"}</button>
+        {/if}
       </div>
     </section>
 

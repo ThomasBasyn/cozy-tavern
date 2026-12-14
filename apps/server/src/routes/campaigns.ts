@@ -13,6 +13,7 @@ import { deriveHeroSheet, type HeroState } from "../game/hero.js";
 import { locationCanon } from "../game/world.js";
 import { endSession, isBusy, playTurn } from "../game/turn.js";
 import { displayBlocks } from "../ai/voice.js";
+import { levelUpStatus } from "../game/level-up.js";
 
 const createSchema = z.object({
   name: z.string().trim().min(1).max(80),
@@ -162,7 +163,7 @@ export async function campaignRoutes(app: FastifyInstance): Promise<void> {
       xpMode: c.xpMode, session: c.currentSessionNo, inGameTime: c.inGameTime, started: !!started, busy: isBusy(c.id),
       persona: persona ? { id: persona.id, name: persona.name } : null,
       costUsd: cost[c.id] ?? 0,
-      hero: hero && build && state ? { id: hero.id, name: build.name, build, state, sheet: deriveHeroSheet(build, state) } : null,
+      hero: hero && build && state ? { id: hero.id, name: build.name, build, state, sheet: deriveHeroSheet(build, state), levelUp: levelUpStatus(build, state, c.xpMode as "xp" | "milestone") } : null,
       location: canon ? { id: canon.id, name: canon.name, kind: canon.kind, description: canon.description, ambience: canon.ambience, pointsOfInterest: canon.pointsOfInterest, exits: canon.exits, npcs: canon.npcs.map((n) => ({ id: n.id, name: n.name, appearance: n.appearance, attitude: n.attitude })), changes: canon.changes } : null,
       foes: (c.scene?.foes ?? []).filter((f) => !f.down),
       quests: qs.map((q) => ({ id: q.id, title: q.title, description: q.description, status: q.status, current: q.isCurrentObjective })),

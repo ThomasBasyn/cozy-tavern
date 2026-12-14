@@ -37,12 +37,17 @@
   }
 </script>
 
+{#if creator.mode === "levelup"}
+  <h2>{c?.name} level {lvl}</h2>
+  <p class="muted">New at this level: {row?.features.map((f) => f.name).join(", ") || "more hit points"}.</p>
+{:else}
 <h2>Class</h2>
 <div class="cards">
   {#each o.classes as k (k.index)}
     <Card title={k.name} subtitle={`d${k.hitDie} · ${k.primaryAbilities.map((a) => a.toUpperCase()).join('/')}${k.spellcastingAbility ? ' · caster' : ''}`} selected={b.className === k.index} onclick={() => choose(k.index)} />
   {/each}
 </div>
+{/if}
 
 {#if c && row}
   <div class="detail">
@@ -86,6 +91,10 @@
       {#each b.invocations as iv (iv)}<p class="desc"><strong>{o.invocations.find((i) => i.index === iv)?.name}:</strong> {o.invocations.find((i) => i.index === iv)?.description}</p>{/each}
     {/if}
 
+    {#if creator.mode === "levelup"}
+    <h3>Hit points</h3>
+    <p class="muted">{b.hpMethod === "roll" ? `You roll a d${c.hitDie} + CON when you confirm the level-up.` : `You gain ${c.hitDie / 2 + 1} + your CON modifier.`}</p>
+    {:else}
     <h3>Hit points</h3>
     <div class="row">
       <label class="inline"><input type="radio" name="hp" value="fixed" bind:group={creator.build.hpMethod} onchange={() => creator.touch()} /> Fixed (average)</label>
@@ -93,6 +102,7 @@
       {#if b.hpMethod === "roll" && lvl > 1}<button class="ghost" onclick={rollHp}>Reroll</button>{/if}
     </div>
     {#if b.hpMethod === "roll" && lvl > 1}<p class="faint small">Rolls (levels 2–{lvl}): {b.hpRolls.join(", ") || "–"}</p>{/if}
+    {/if}
 
     <h3>What you get</h3>
     {#each rows as r (r.level)}
