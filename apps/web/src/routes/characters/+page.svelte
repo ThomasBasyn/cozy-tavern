@@ -4,7 +4,7 @@
   import HeroCard from "#lib/hero/HeroCard.svelte";
 
   interface Tpl { id: string; name: string; summary: string; level: number; complete: boolean; updatedAt: string }
-  interface HeroRow { id: string; name: string; level: number; className: string; classLabel: string; epithet: string }
+  interface HeroRow { id: string; name: string; level: number; className: string; classLabel: string; epithet: string; portrait?: string | null }
   let templates = $state<Tpl[] | null>(null);
   let heroes = $state<HeroRow[] | null>(null);
   let showArchived = $state(false);

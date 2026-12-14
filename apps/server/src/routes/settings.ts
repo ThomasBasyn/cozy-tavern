@@ -20,6 +20,7 @@ const settingsPatch = z.object({
   voiceVolume: z.number().min(0).max(1).optional(),
   musicVolume: z.number().min(0).max(1).optional(),
   artStylePrompt: z.string().trim().min(3).max(500).optional(),
+  imagesMode: z.enum(["off", "portraits", "places", "moments"]).optional(),
 });
 
 const modelPatch = z.object({
@@ -49,7 +50,7 @@ export async function settingsRoutes(app: FastifyInstance): Promise<void> {
       budgetCapUsd: Number(s!.budgetCapUsd),
       budgetWarnPct: s!.budgetWarnPct,
       voiceOn: s!.voiceOn, voiceSpeed: s!.voiceSpeed, voiceVolume: s!.voiceVolume, musicVolume: s!.musicVolume,
-      artStylePrompt: s!.artStylePrompt,
+      artStylePrompt: s!.artStylePrompt, imagesMode: s!.imagesMode,
     };
   });
 

@@ -12,6 +12,8 @@ import { buildSchema } from "../game/character.js";
 import { deriveHeroSheet, type HeroState } from "../game/hero.js";
 import { locationCanon } from "../game/world.js";
 import { endSession, isBusy, playTurn } from "../game/turn.js";
+import { assetUrl } from "./art.js";
+import { isPainting } from "../game/art.js";
 import { displayBlocks } from "../ai/voice.js";
 import { levelUpStatus } from "../game/level-up.js";
 
@@ -71,7 +73,7 @@ export async function campaignRoutes(app: FastifyInstance): Promise<void> {
       personas: personas.map((p) => ({ id: p.id, name: p.name, style: p.stylePrompt })),
       heroes: heroes.map((h) => {
         const s = h.state as unknown as HeroState;
-        return { id: h.id, name: h.name, summary: h.summary, className: h.className, busy: !!s.campaignId, dead: !!s.dead };
+        return { id: h.id, name: h.name, summary: h.summary, className: h.className, busy: !!s.campaignId, dead: !!s.dead, portrait: assetUrl(h.portraitAssetId) };
       }),
     };
   });
@@ -81,7 +83,7 @@ export async function campaignRoutes(app: FastifyInstance): Promise<void> {
     const ids = rows.map((r) => r.id);
     const links = ids.length ? await db.select().from(campaignCharacters).where(inArray(campaignCharacters.campaignId, ids)) : [];
     const heroIds = links.map((l) => l.characterId);
-    const heroes = heroIds.length ? await db.select({ id: characters.id, name: characters.name, className: characters.className, summary: characters.summary }).from(characters).where(inArray(characters.id, heroIds)) : [];
+    const heroes = heroIds.length ? await db.select({ id: characters.id, name: characters.name, className: characters.className, summary: characters.summary, portrait: characters.portraitAssetId }).from(characters).where(inArray(characters.id, heroIds)) : [];
     const locIds = rows.map((r) => r.currentLocationId).filter(Boolean) as string[];
     const locs = locIds.length ? await db.select({ id: locations.id, name: locations.name }).from(locations).where(inArray(locations.id, locIds)) : [];
     const counts = ids.length ? await db.select({ id: turns.campaignId, n: sql<number>`count(*)::int` }).from(turns).where(and(inArray(turns.campaignId, ids), eq(turns.kind, "dm"))).groupBy(turns.campaignId) : [];
@@ -92,7 +94,7 @@ export async function campaignRoutes(app: FastifyInstance): Promise<void> {
       return {
         id: c.id, name: c.name, status: c.status, contentRating: c.contentRating, session: c.currentSessionNo,
         lastPlayedAt: c.lastPlayedAt, createdAt: c.createdAt, location: locs.find((l) => l.id === c.currentLocationId)?.name ?? null,
-        hero: hero ? { id: hero.id, name: hero.name, className: hero.className, summary: hero.summary, hp: link!.hp, hpMax: link!.hpMax } : null,
+        hero: hero ? { id: hero.id, name: hero.name, className: hero.className, summary: hero.summary, hp: link!.hp, hpMax: link!.hpMax, portrait: assetUrl(hero.portrait) } : null,
         turns: counts.find((x) => x.id === c.id)?.n ?? 0, costUsd: cost[c.id] ?? 0,
       };
     });
@@ -163,13 +165,17 @@ export async function campaignRoutes(app: FastifyInstance): Promise<void> {
       xpMode: c.xpMode, session: c.currentSessionNo, inGameTime: c.inGameTime, started: !!started, busy: isBusy(c.id),
       persona: persona ? { id: persona.id, name: persona.name } : null,
       costUsd: cost[c.id] ?? 0,
-      hero: hero && build && state ? { id: hero.id, name: build.name, build, state, sheet: deriveHeroSheet(build, state), levelUp: levelUpStatus(build, state, c.xpMode as "xp" | "milestone") } : null,
-      location: canon ? { id: canon.id, name: canon.name, kind: canon.kind, description: canon.description, ambience: canon.ambience, pointsOfInterest: canon.pointsOfInterest, exits: canon.exits, npcs: canon.npcs.map((n) => ({ id: n.id, name: n.name, appearance: n.appearance, attitude: n.attitude })), changes: canon.changes } : null,
+      hero: hero && build && state ? { id: hero.id, name: build.name, build, state, sheet: deriveHeroSheet(build, state), levelUp: levelUpStatus(build, state, c.xpMode as "xp" | "milestone"), portrait: assetUrl(hero.portraitAssetId), portraitPending: isPainting(`hero:${hero.id}`) } : null,
+      location: canon ? {
+        id: canon.id, name: canon.name, kind: canon.kind, description: canon.description, ambience: canon.ambience, pointsOfInterest: canon.pointsOfInterest, exits: canon.exits,
+        npcs: canon.npcs.map((n) => ({ id: n.id, name: n.name, appearance: n.appearance, attitude: n.attitude, portrait: assetUrl(n.portraitAssetId), portraitPending: isPainting(`npc:${n.id}`) })),
+        changes: canon.changes, image: assetUrl(canon.imageAssetId), imagePending: isPainting(`place:${canon.id}`),
+      } : null,
       foes: (c.scene?.foes ?? []).filter((f) => !f.down),
       quests: qs.map((q) => ({ id: q.id, title: q.title, description: q.description, status: q.status, current: q.isCurrentObjective })),
       facts: fs.map((f) => ({ id: f.id, kind: f.kind, text: f.text })),
       journal: journal.map((j) => ({ id: j.id, kind: j.kind, session: j.sessionNo, text: j.text, at: j.createdAt })),
-      npcs: metNpcs.map((n) => ({ id: n.id, name: n.name, appearance: n.appearance, attitude: n.attitude, alive: n.alive, companion: n.isCompanion, here: n.currentLocationId === c.currentLocationId, voice: n.voiceId })),
+      npcs: metNpcs.map((n) => ({ id: n.id, name: n.name, appearance: n.appearance, attitude: n.attitude, alive: n.alive, companion: n.isCompanion, here: n.currentLocationId === c.currentLocationId, voice: n.voiceId, portrait: assetUrl(n.portraitAssetId) })),
       places,
       houseRules: rules.map((r) => ({ id: r.id, text: r.text, active: r.active })),
       steering: steer.map((s) => ({ id: s.id, text: s.text })),
@@ -205,6 +211,8 @@ export async function campaignRoutes(app: FastifyInstance): Promise<void> {
         id: t.id, kind: t.kind, content: t.content, mood: t.mood, at: t.createdAt, blocks: blocksOf(t),
         ooc: t.kind === "ooc", oocAnswer: t.kind === "ooc" && !!(t.stateDelta as { answer?: boolean } | null)?.answer,
         changes: ((t.stateDelta as { changes?: string[] } | null)?.changes) ?? [],
+        image: assetUrl((t.stateDelta as { image?: string } | null)?.image),
+        imagePending: !!(t.stateDelta as { imagePending?: boolean } | null)?.imagePending && isPainting(`turn:${t.id}`),
         rolls: rs.filter((r) => r.turnId === t.id).map((r) => ({ id: r.id, kind: r.kind, label: r.label, formula: r.formula, dice: r.dice, modifier: r.modifier, total: r.total, dc: r.dc, success: r.success, advantage: r.advantage })),
       })),
     };

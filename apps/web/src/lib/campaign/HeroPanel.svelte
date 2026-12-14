@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { CampaignView } from "./types.ts";
   import { coins } from "./types.ts";
-  import Emblem from "#lib/hero/Emblem.svelte";
+  import HeroPortrait from "#lib/art/HeroPortrait.svelte";
   let { c }: { c: CampaignView } = $props();
   const h = $derived(c.hero!);
   const s = $derived(h.state);
@@ -11,7 +11,7 @@
 </script>
 
 <div class="top">
-  <Emblem name={h.name} className={h.build.className} size={58} />
+  <HeroPortrait heroId={h.id} name={h.name} className={h.build.className} portrait={h.portrait} size={72} onChange={(u) => (h.portrait = u)} />
   <div><h3>{h.name}</h3><small class="muted">{sh.summary.startsWith(`${h.name} · `) ? sh.summary.slice(h.name.length + 3) : sh.summary}</small></div>
 </div>
 

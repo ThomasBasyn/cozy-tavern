@@ -1,0 +1,1 @@
+ALTER TABLE "settings" ADD COLUMN "images_mode" text DEFAULT 'places' NOT NULL;

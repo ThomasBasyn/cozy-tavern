@@ -6,7 +6,7 @@
     hasKey: boolean; keySource: "settings" | "env" | null; keyHint: string | null;
     budgetCapUsd: number; budgetWarnPct: number;
     voiceOn: boolean; voiceSpeed: number; voiceVolume: number; musicVolume: number;
-    artStylePrompt: string;
+    artStylePrompt: string; imagesMode: "off" | "portraits" | "places" | "moments";
   }
   interface ModelCfg {
     task: string; label: string; kind: "text" | "image" | "local"; description: string;
@@ -65,6 +65,14 @@
     await load(); flash("key", "ok", "Key removed.");
   }
 
+  const STYLES: [string, string][] = [
+    ["Dark oil painting", "dark fantasy oil painting, dramatic lighting, rich muted colors, painterly brushwork"],
+    ["Storybook", "warm storybook illustration, soft watercolor and ink, gentle light, cozy fantasy"],
+    ["Ink & wash", "black ink drawing with sepia wash, old adventure-journal sketch, cross-hatching"],
+    ["Grim engraving", "grim woodcut engraving, high contrast, muted earth tones, old tome illustration"],
+    ["Painted card art", "detailed fantasy card art, vivid painted colors, cinematic lighting, sharp focus"],
+  ];
+
   /* --------------------------------------------------------- general */
   async function saveGeneral() {
     if (!s) return;
@@ -72,7 +80,7 @@
       await api("/api/settings", { method: "PUT", json: {
         budgetCapUsd: Number(s.budgetCapUsd), budgetWarnPct: Number(s.budgetWarnPct),
         voiceOn: s.voiceOn, voiceSpeed: Number(s.voiceSpeed), voiceVolume: Number(s.voiceVolume),
-        musicVolume: Number(s.musicVolume), artStylePrompt: s.artStylePrompt,
+        musicVolume: Number(s.musicVolume), artStylePrompt: s.artStylePrompt, imagesMode: s.imagesMode,
       } });
       costs = await api<Costs>("/api/costs");
       flash("general", "ok", "Saved.");
@@ -274,8 +282,19 @@
     </div>
 
     <h2 style="margin-top: 1.5rem">Art & sound</h2>
-    <label for="art">Art style prompt (used for every generated image, phase 3)</label>
+    <label for="imgmode">Pictures painted by themselves</label>
+    <select id="imgmode" bind:value={s.imagesMode}>
+      <option value="off">Off (only when I press 🎨)</option>
+      <option value="portraits">Portraits of the hero and new people</option>
+      <option value="places">Portraits + every new place</option>
+      <option value="moments">Portraits + places + big story moments (the DM picks them)</option>
+    </select>
+    <p class="faint small">Each picture is one call to the image model in Models below (about $0.01-0.05). Everyone and every place is painted once and then kept. The 🎨 buttons in a campaign always work.</p>
+    <label for="art">Art style (used for every picture)</label>
     <textarea id="art" bind:value={s.artStylePrompt}></textarea>
+    <div class="styles">
+      {#each STYLES as [label, text] (label)}<button type="button" class="ghost tiny" onclick={() => s && (s.artStylePrompt = text)}>{label}</button>{/each}
+    </div>
     <div class="grid2">
       <div>
         <label for="vs">Voice speed ({Number(s.voiceSpeed).toFixed(2)}x)</label>
@@ -372,4 +391,7 @@
   .caret { color: var(--gold); animation: blink 1s steps(2) infinite; }
   @keyframes blink { 50% { opacity: 0; } }
   .scroll { overflow-x: auto; }
+  .styles { display: flex; flex-wrap: wrap; gap: 0.3rem; margin: 0.35rem 0 0.8rem; }
+  .styles .tiny { padding: 0.15rem 0.55rem; font-size: 0.68rem; }
+  .small { font-size: 0.82rem; }
 </style>

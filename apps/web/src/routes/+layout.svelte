@@ -4,6 +4,7 @@
   import { page } from "$app/state";
   import { api, type AuthStatus } from "#lib/api.ts";
   import { session } from "#lib/session.svelte.ts";
+  import Lightbox from "#lib/art/Lightbox.svelte";
 
   let { children } = $props();
   const PUBLIC = ["/login", "/setup"];
@@ -51,6 +52,7 @@
 <main>
   {#if session.loaded}
     {@render children()}
+    <Lightbox />
   {:else}
     <p class="faint loading">Stoking the fire…</p>
   {/if}

@@ -223,9 +223,18 @@ export function combatView(env: Env, enc: Encounter, play: Play, sheet: Sheet) {
 }
 export type CombatView = ReturnType<typeof combatView>;
 
-export function tokensOf(enc: Encounter, env: Env, visibleIdx: Set<number> | null) {
+/** Portrait urls of everyone in the fight (for the tokens). */
+export async function portraitsOf(enc: Encounter, play: Play): Promise<Record<string, string | null>> {
+  const ids = all(enc).map((x) => x.npcId).filter((x): x is string => !!x);
+  const rows = ids.length ? await db.select({ id: npcs.id, p: npcs.portraitAssetId }).from(npcs).where(inArray(npcs.id, ids)) : [];
+  const url = (id: string | null) => (id ? `/api/assets/${id}` : null);
+  return { hero: url(play.hero.portraitAssetId), ...Object.fromEntries(rows.map((r) => [r.id, url(r.p)])) };
+}
+
+export function tokensOf(enc: Encounter, env: Env, visibleIdx: Set<number> | null, portraits: Record<string, string | null> = {}) {
   return all(enc).filter((c) => !c.fled && !(c.dead && c.kind === "foe")).filter((c) => c.kind === "hero" || !visibleIdx || visibleIdx.has(idx(env.board, c.x, c.y)) || c.side === "party").map((c) => ({
     id: c.id, kind: c.kind === "hero" ? "hero" as const : c.side === "foe" ? "foe" as const : "npc" as const, name: c.name, x: c.x, y: c.y,
+    portrait: portraits[c.npcId ?? c.id] ?? null,
     hp: c.side === "party" ? c.hp : Math.ceil((c.hp / Math.max(1, c.hpMax)) * 4), hpMax: c.side === "party" ? c.hpMax : 4,
     side: c.side, down: c.down, current: current(enc)?.id === c.id, ally: c.kind === "ally",
     conditions: [...new Set(c.conditions.map((k) => k.name).filter((n) => DISPLAY_CONDS.has(n)))].concat(c.dodging ? ["dodging"] : [], c.hiddenDc != null ? ["hidden"] : []),
@@ -382,7 +391,8 @@ export async function persistRound(play: Play, enc: Encounter, narration: string
  */
 export async function runRound(play: Play, sheet: Sheet, enc: Encounter, env: Env, boardId: string, userId: string, emit: (event: string, data: unknown) => void, before?: () => void) {
   const steps: ReturnType<typeof snapshot>[] = [];
-  const snapshot = () => ({ combat: combatView(env, enc, play, sheet), tokens: tokensOf(enc, env, null) });
+  const pics = await portraitsOf(enc, play);
+  const snapshot = () => ({ combat: combatView(env, enc, play, sheet), tokens: tokensOf(enc, env, null, pics) });
   env.onStep = () => steps.push(snapshot());
   if (before) before();
   else advance(env, enc);

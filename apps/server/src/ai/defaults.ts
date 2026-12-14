@@ -46,7 +46,7 @@ export const TASK_DEFAULTS: TaskDefault[] = [
     task: "image", label: "Images (portraits, scenes)", kind: "image",
     primaryModel: "black-forest-labs/flux.2-klein-4b", fallbackModel: "black-forest-labs/flux-3-image-klein",
     temperature: null, maxTokens: null,
-    description: "Supports reference images for consistent characters. Used from phase 3.",
+    description: "Portraits, places and big story moments. Reference images keep faces the same. About $0.01-0.05 per picture.",
   },
   {
     task: "embedding", label: "Embeddings (memory search)", kind: "local",

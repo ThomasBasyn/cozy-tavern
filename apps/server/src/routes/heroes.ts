@@ -1,3 +1,4 @@
+import { assetUrl } from "./art.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { and, desc, eq } from "drizzle-orm";
@@ -37,6 +38,7 @@ function heroPayload(row: typeof characters.$inferSelect) {
     templateId: row.templateId,
     archived: row.archived,
     createdAt: row.createdAt,
+    portrait: assetUrl(row.portraitAssetId),
     build,
     state,
     sheet: deriveHeroSheet(build, state),
@@ -101,6 +103,7 @@ export async function heroRoutes(app: FastifyInstance): Promise<void> {
         classLabel: `${o.species.find((s) => s.index === b.species)?.name ?? ""} ${o.classes.find((c) => c.index === b.className)?.name ?? ""}`.trim(),
         epithet: b.background === "custom" ? (b.customBackground?.name ?? "") : (o.backgrounds.find((x) => x.index === b.background)?.name ?? ""),
         archived: r.archived,
+        portrait: assetUrl(r.portraitAssetId),
         inCampaign: !!(r.state as unknown as HeroState).campaignId,
         dead: !!(r.state as unknown as HeroState).dead,
       };

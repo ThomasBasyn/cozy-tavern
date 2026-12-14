@@ -15,6 +15,7 @@
   import BoardPanel from "#lib/board/BoardPanel.svelte";
   import type { CombatView, Token } from "#lib/board/types.ts";
   import { narrator } from "#lib/campaign/narrator.svelte.ts";
+  import { showImage } from "#lib/art/lightbox.svelte.ts";
 
   const id = $derived(page.params.id!);
 
@@ -126,6 +127,8 @@
     live = null;
     boardLive = null;
     boardTick++;
+    // new people and places get painted in the background: refresh when they're likely done
+    setTimeout(() => { if (!live) { loadCampaign(); loadTurns(); boardTick++; } }, 9000);
     if (moved && tab !== "scene" && window.innerWidth > 900) tab = "scene";
     toBottom(true);
     box?.focus();
@@ -134,6 +137,26 @@
       if (last) narrator.play(id, last.id);
     }
   }
+
+  /* -------------------------------------------------------------- pictures */
+  let painting = $state<Record<string, boolean>>({});
+  async function paintTurn(t: Turn) {
+    painting = { ...painting, [t.id]: true }; error = "";
+    try {
+      const r = await api<{ image: string }>(`/api/campaigns/${id}/turns/${t.id}/image`, { method: "POST" });
+      t.image = r.image;
+      turns = [...turns];
+    } catch (e) { error = (e as Error).message; }
+    finally { painting = { ...painting, [t.id]: false }; }
+  }
+  // pictures painted in the background (portraits, places, big moments): look again until they're there
+  const waiting = $derived(!!c && (turns.some((t) => t.imagePending) || !!c.location?.imagePending || !!c.hero?.portraitPending || !!c.location?.npcs.some((n) => n.portraitPending)));
+  $effect(() => {
+    if (!waiting || live) return;
+    const timer = setInterval(() => { if (!live) { loadTurns(); loadCampaign(); boardTick++; } }, 5000);
+    const stop = setTimeout(() => clearInterval(timer), 180000);
+    return () => { clearInterval(timer); clearTimeout(stop); };
+  });
 
   /** Fight requests that stream: the enemies act on the map, then the DM tells the round. */
   async function streamFight(url: string, body: unknown = {}) {
@@ -212,13 +235,19 @@
           {#if t.kind === "player"}
             <div class="you">
               <p>{t.content}</p>
-              {#if hero}<div class="who"><Emblem name={hero.name} className={hero.build.className} size={40} /><small>{hero.name.split(" ")[0]}</small></div>{/if}
+              {#if hero}<div class="who"><Emblem name={hero.name} className={hero.build.className} size={40} portrait={hero.portrait} /><small>{hero.name.split(" ")[0]}</small></div>{/if}
             </div>
           {:else if t.kind === "ooc"}
             <div class="ooc" class:answer={t.oocAnswer}><small>{t.oocAnswer ? "DM (out of character)" : "You (out of character)"}</small><p>{t.content}</p></div>
           {:else if t.kind === "dm"}
             <article class="dm" class:reading={narrator.turnId === t.id}>
               <button class="speak" class:on={narrator.turnId === t.id} onclick={() => toggleRead(t.id)} aria-label={narrator.turnId === t.id ? "Stop reading" : "Read aloud"} title={narrator.turnId === t.id ? "Stop" : "Read aloud"}>{narrator.turnId === t.id ? "■" : "▶"}</button>
+              {#if !t.image && !t.imagePending && !painting[t.id]}<button class="speak paint" onclick={() => paintTurn(t)} title="Paint this moment" aria-label="Paint this moment">🎨</button>{/if}
+              {#if t.image}
+                <button class="scene" onclick={() => showImage(t.image!, "")} title="View"><img src={t.image} alt="A painted moment of the story" loading="lazy" /></button>
+              {:else if t.imagePending || painting[t.id]}
+                <div class="scene wait"><span>🖌 Painting this moment…</span></div>
+              {/if}
               {#if t.rolls.length}<div class="rolls">{#each t.rolls as r (r.id)}<RollCard roll={r} />{/each}</div>{/if}
               {#if t.blocks?.length}
                 {#each t.blocks as b, bi (bi)}
@@ -295,7 +324,7 @@
       <div class="sheet-handle"><button class="ghost tiny" onclick={() => (sheetOpen = false)}>Close</button></div>
       <nav class="tabs">{#each TABS as [k, label] (k)}<button class:active={tab === k} onclick={() => (tab = k)}>{label}</button>{/each}</nav>
       <div class="pane">
-        {#if tab === "scene"}<ScenePanel {c} onAct={act} />
+        {#if tab === "scene"}<ScenePanel {c} onAct={act} reload={loadCampaign} />
         {:else if tab === "hero" && c.hero}<HeroPanel {c} />
         {:else if tab === "gear" && c.hero}{#key turns.length}<GearPanel heroId={c.hero.id} {busy} onChange={loadCampaign} />{/key}
         {:else if tab === "journal"}<JournalPanel {c} />
@@ -347,6 +376,10 @@
   .dm:hover .speak, .speak.on { opacity: 1; }
   @media (hover: none) { .speak { opacity: 0.9; } }
   .speak.on { color: var(--gold); border-color: var(--gold); }
+  .speak.paint { top: 2.2rem; font-size: 0.75rem; }
+  .scene { display: block; width: calc(100% - 4.9rem); margin: 0 0 0.9rem 4.9rem; padding: 0; border: 1px solid var(--gold-dim); border-radius: 12px; overflow: hidden; background: #120d0a; cursor: zoom-in; aspect-ratio: 16 / 9; box-shadow: 0 6px 24px #0009; }
+  .scene img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .scene.wait { display: grid; place-items: center; color: var(--ink-faint); font-style: italic; cursor: default; background: repeating-linear-gradient(135deg, #1e1712, #1e1712 12px, #241b14 12px, #241b14 24px); }
   .nowplaying { display: flex; align-items: center; gap: 0.6rem; padding: 0.35rem 0.9rem; border-top: 1px solid var(--line); background: #1e1712; font-size: 0.9rem; color: var(--gold); }
   .nowplaying > span:nth-child(2) { flex: 1; font-family: var(--font-display); font-size: 0.8rem; letter-spacing: 0.04em; }
   .err-v { flex: 1; color: #f0b3a6; font-size: 0.85rem; }
@@ -434,6 +467,7 @@
     .who small { max-width: 3.2rem; font-size: 0.55rem; }
     .you .who { width: 3.2rem; }
     .rolls, .changes { margin-left: 0; }
+    .scene { width: 100%; margin-left: 0; }
     .log { padding-top: 0.9rem; }
   }
 </style>

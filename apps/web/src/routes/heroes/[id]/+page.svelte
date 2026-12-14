@@ -4,7 +4,7 @@
   import { api } from "#lib/api.ts";
   import { fmtMod, AB_NAMES, type Ab } from "#lib/creator/state.svelte.ts";
   import type { Hero } from "#lib/hero/types.ts";
-  import Emblem from "#lib/hero/Emblem.svelte";
+  import HeroPortrait from "#lib/art/HeroPortrait.svelte";
   import Equipment from "#lib/hero/Equipment.svelte";
 
   let hero = $state<Hero | null>(null);
@@ -94,7 +94,7 @@
 {:else if hero && b && s}
   <p class="crumbs"><a href="/characters">Characters</a> › {b.name}</p>
   <header class="hero-head">
-    <Emblem name={b.name} className={b.className} size={84} />
+    <HeroPortrait heroId={hero.id} name={b.name} className={b.className} portrait={hero.portrait} size={96} onChange={(u) => { if (hero) hero.portrait = u; }} />
     <div class="who">
       <h1>{b.name}</h1>
       <p class="muted"><em>Level {s.level} {subtitle}</em>{hero.archived ? " · archived" : ""}</p>

@@ -39,6 +39,8 @@ export const settings = pgTable("settings", {
   musicVolume: real("music_volume").notNull().default(0.4),
   artStylePrompt: text("art_style_prompt").notNull()
     .default("dark fantasy oil painting, dramatic lighting, rich muted colors, painterly brushwork"),
+  /** Which images are made by themselves: off | portraits | places (portraits + new places) | moments (+ big story moments) */
+  imagesMode: text("images_mode").$type<"off" | "portraits" | "places" | "moments">().notNull().default("places"),
   ...timestamps,
 });
 

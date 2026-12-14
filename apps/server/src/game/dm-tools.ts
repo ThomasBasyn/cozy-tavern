@@ -106,6 +106,7 @@ export const DM_TOOLS: ToolDef[] = [
     coins_delta_cp: { type: "integer", description: "Coins gained (+) or spent (-) in copper pieces: 1 gp = 100 cp." },
     xp: { type: "integer", minimum: 0, description: "XP earned this turn (0 if none)." },
     milestone: { type: "boolean", description: "Milestone campaigns only: true when the hero just achieved something big enough in the story to level up." },
+    illustrate: { type: "string", description: "RARELY (a few times per session): only for a truly big visual moment (a reveal, a dragon appears, a victory). 25-50 words describing the one picture to paint: who, what they do, where, the light. Leave empty otherwise." },
     minutes_passed: { type: "integer", minimum: 0 },
   }, ["mood", "summary"]),
 ];
@@ -386,6 +387,7 @@ export const finishSchema = z.object({
   coins_delta_cp: z.number().int().default(0),
   xp: z.number().int().min(0).default(0),
   milestone: z.boolean().default(false),
+  illustrate: z.string().max(600).optional(),
   minutes_passed: z.number().int().min(0).default(0),
 });
 export type FinishPayload = z.infer<typeof finishSchema>;

@@ -12,7 +12,7 @@ import { AiError } from "../ai/openrouter.js";
 import { deriveHeroSheet } from "../game/hero.js";
 import { loadPlay, saveHero, tryLock, unlock } from "../game/turn.js";
 import type { BoardState } from "../game/board.js";
-import { addToFight, combatView, encounterOf, fightEnv, refreshHero, runRound, saveFight, tokensOf } from "../game/combat/service.js";
+import { addToFight, combatView, encounterOf, fightEnv, portraitsOf, refreshHero, runRound, saveFight, tokensOf } from "../game/combat/service.js";
 import { endHeroTurn, heroAct, heroAttackPreview, say, syncHeroOut, up, type HeroAction } from "../game/combat/engine.js";
 
 const uuid = z.string().uuid();
@@ -96,7 +96,7 @@ export async function combatRoutes(app: FastifyInstance): Promise<void> {
       if (!r.enc.cs[npc.id]) throw new AiError(`${npc.name} isn't on the map.`, 400, "not_here");
       r.enc.log.unshift({ round: 1, actor: play.build.name, side: "party", text: `${play.build.name} attacks ${npc.name} without warning!`, rolls: [] });
       r.enc.heroDid.push(`attacked ${npc.name}`);
-      send("combat", { combat: combatView(r.env, r.enc, play, sheet), tokens: tokensOf(r.enc, r.env, null) });
+      send("combat", { combat: combatView(r.env, r.enc, play, sheet), tokens: tokensOf(r.enc, r.env, null, await portraitsOf(r.enc, play)) });
       await runRound(play, sheet, r.enc, r.env, r.b.id, req.user!.id, send);
     });
   });
@@ -119,7 +119,7 @@ export async function combatRoutes(app: FastifyInstance): Promise<void> {
       await saveFight(c.id, play, enc, env, b.id, 0);
       const [row] = await db.select().from(boards).where(eq(boards.id, b.id));
       return {
-        ok: true, combat: combatView(env, enc, play, sheet), tokens: tokensOf(enc, env, null),
+        ok: true, combat: combatView(env, enc, play, sheet), tokens: tokensOf(enc, env, null, await portraitsOf(enc, play)),
         explored: (row?.currentGrid as unknown as BoardState | undefined)?.explored ?? "",
         hero: { hp: play.state.hp, tempHp: play.state.tempHp, slotsUsed: play.state.slotsUsed ?? {} },
         // the fight is decided or the hero dropped: end the turn to hear what happens

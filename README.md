@@ -206,6 +206,17 @@ A fight is played on the map by the rules engine (`apps/server/src/game/combat/`
 - **Endings:** you win (XP from the monsters' challenge rating in XP campaigns), flee from an exit or the map's edge, yield, or fall. With nobody left to help, your death saves are rolled out: you end up stable or dead. People who die in a fight die in the story too.
 - **Log:** 📜 Log shows every roll of the fight. The rolls of each round also appear in the story.
 
+## Portraits and scene pictures
+
+Pictures are painted with the image model from Settings → Models (task *Images*, default FLUX.2 klein, about $0.014 per picture) through OpenRouter's Image API, in one art style that you set in Settings → Art & sound (a few presets, or your own words).
+
+- **Your hero:** painted once from the creator (species, class, looks, clothes and the portrait description) when a campaign starts. On the hero page and in the Hero tab you can **Repaint** it or use **your own picture** (JPEG, PNG or WebP, max 8 MB).
+- **People:** everyone you meet gets a portrait. It shows next to their lines in the story, in the Scene tab and on their token on the map.
+- **Places:** every new place gets a wide picture, shown at the top of the Scene tab.
+- **Big moments:** in the "moments" setting the DM marks a few big visual moments, and they are painted into the story. You can paint any moment yourself with 🎨 next to a DM turn. The portraits of the hero and the people in the scene are sent along as reference images, so faces stay the same.
+- **Setting "Pictures painted by themselves":** off (only the 🎨 buttons), portraits, portraits + places (default), or portraits + places + moments. Everything is painted once and kept (`data/assets/img`). Each picture counts toward the monthly budget like every other AI call.
+- Tap a picture to see it big.
+
 ## AI calls and costs
 
 Every AI call goes through `apps/server/src/ai/openrouter.ts`:
@@ -239,7 +250,7 @@ All dice are rolled in code using `crypto.randomInt`. The LLM never decides a ro
 
 1. **MVP** (done): character creation, AI DM chat, rules engine, persistent locations, cost tracking (steps 1a–1e)
 2. Done: level up, long-term memory, the board with fog of war and zoom levels, full fights on the board
-3. Portraits and scene images (voice with Kokoro was pulled forward and is done)
+3. Done: portraits and scene pictures, voices with Kokoro
 4. Multiple campaigns, companions, campaign packs, achievements, music
 5. Multiplayer
 

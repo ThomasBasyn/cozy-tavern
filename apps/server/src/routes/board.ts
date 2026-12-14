@@ -16,6 +16,7 @@ import {
 import { loadPlay, tryLock, unlock } from "../game/turn.js";
 import { combatView, encounterOf, fightEnv, refreshHero, saveFight, tokensOf } from "../game/combat/service.js";
 import { heroAct, syncHeroOut, up } from "../game/combat/engine.js";
+import { assetUrl } from "./art.js";
 
 const uuid = z.string().uuid();
 const zooming = new Map<string, Promise<string | null>>();
@@ -39,7 +40,7 @@ export async function boardRoutes(app: FastifyInstance): Promise<void> {
   app.get<{ Params: { id: string }; Querystring: { location?: string } }>("/api/campaigns/:id/board", async (req, reply) => {
     const p = await load(req.params.id, req.user!.id);
     if (!p) return reply.code(404).send({ error: "Campaign not found" });
-    const { c, build, state, sheet } = p;
+    const { c, build, state, sheet, hero: heroRow } = p;
     const current = c.currentLocationId;
     if (!current) return { status: "none" };
     const target = req.query.location && uuid.safeParse(req.query.location).success ? req.query.location : current;
@@ -75,13 +76,15 @@ export async function boardRoutes(app: FastifyInstance): Promise<void> {
       if (play && fe) {
         refreshHero(enc, play, sheet);
         combat = combatView(fe.env, enc, play, sheet);
-        tokens.push(...tokensOf(enc, fe.env, visible));
+        const ids = Object.values(enc.cs).map((x) => x.npcId).filter((x): x is string => !!x);
+        const pics = ids.length ? await db.select({ id: npcs.id, p: npcs.portraitAssetId }).from(npcs).where(inArray(npcs.id, ids)) : [];
+        tokens.push(...tokensOf(enc, fe.env, visible, { hero: assetUrl(heroRow?.portraitAssetId), ...Object.fromEntries(pics.map((x) => [x.id, assetUrl(x.p)])) }));
         // bystanders who aren't in the fight
         const others = Object.keys(st.tokens).filter((k) => k !== "hero" && !enc.cs[k] && uuid.safeParse(k).success);
-        const people = others.length ? await db.select({ id: npcs.id, name: npcs.name }).from(npcs).where(inArray(npcs.id, others)) : [];
+        const people = others.length ? await db.select({ id: npcs.id, name: npcs.name, portrait: npcs.portraitAssetId }).from(npcs).where(inArray(npcs.id, others)) : [];
         for (const n of people) {
           const s = st.tokens[n.id]!;
-          if (!visible || visible.has(idx(board, s.x, s.y))) tokens.push({ id: n.id, kind: "npc", name: n.name, x: s.x, y: s.y, side: "neutral" });
+          if (!visible || visible.has(idx(board, s.x, s.y))) tokens.push({ id: n.id, kind: "npc", name: n.name, x: s.x, y: s.y, side: "neutral", portrait: assetUrl(n.portrait) });
         }
       }
     } else if (heroHere) {
@@ -90,17 +93,17 @@ export async function boardRoutes(app: FastifyInstance): Promise<void> {
       const foes = (c.scene?.foes ?? []).filter((f) => !f.down);
       for (const [id, s] of Object.entries(st.tokens)) {
         const seen = !visible || visible.has(idx(board, s.x, s.y));
-        if (id === "hero") tokens.push({ id, kind: "hero", name: build.name, x: s.x, y: s.y, hp: state.hp, hpMax: sheet.hp.max });
+        if (id === "hero") tokens.push({ id, kind: "hero", name: build.name, x: s.x, y: s.y, hp: state.hp, hpMax: sheet.hp.max, portrait: assetUrl(heroRow?.portraitAssetId) });
         else if (seen) {
           const n = people.find((x) => x.id === id);
           const f = foes.find((x) => x.id === id);
-          if (n) tokens.push({ id, kind: "npc", name: n.name, x: s.x, y: s.y });
+          if (n) tokens.push({ id, kind: "npc", name: n.name, x: s.x, y: s.y, portrait: assetUrl(n.portrait) });
           else if (f) tokens.push({ id, kind: "foe", name: f.name, x: s.x, y: s.y, hp: f.hp, hpMax: f.hpMax });
         }
       }
     } else {
       const m = await heroMarkerOn(board, chain);
-      if (m) tokens.push({ id: "hero", kind: "hero", name: build.name, x: m.x, y: m.y });
+      if (m) tokens.push({ id: "hero", kind: "hero", name: build.name, x: m.x, y: m.y, portrait: assetUrl(heroRow?.portraitAssetId) });
     }
 
     const parent = loc.parentLocationId ? (await db.select({ id: locations.id, name: locations.name }).from(locations).where(eq(locations.id, loc.parentLocationId)))[0] ?? null : null;

@@ -6,6 +6,8 @@ export interface Turn {
   id: string; kind: "player" | "dm" | "system" | "ooc"; content: string; mood: string | null; at: string;
   ooc: boolean; oocAnswer: boolean; changes: string[]; rolls: Roll[];
   blocks: Block[];
+  /** a painted picture of this moment */
+  image?: string | null; imagePending?: boolean;
 }
 export interface Block {
   speaker: { id: string; name: string; portrait: string | null } | null;
@@ -21,6 +23,7 @@ export interface CampaignView {
   hero: null | {
     id: string; name: string;
     levelUp: { canLevel: boolean; nextLevel: number; reason: string; xp: number; xpNext: number | null; pending: number };
+    portrait: string | null; portraitPending: boolean;
     build: { name: string; className: string; level: number; pronouns: string };
     state: { hp: number; tempHp: number; coinsCp: number; xp?: number; dead?: boolean; stable?: boolean; deathSaves?: { successes: number; failures: number }; slotsUsed?: Record<string, number>; hitDiceUsed?: number; conditions?: string[]; exhaustion?: number; inventory: { id: string; name: string; qty: number; slot: string | null }[] };
     sheet: {
@@ -33,12 +36,17 @@ export interface CampaignView {
       features: { name: string; source: string; description: string }[];
     };
   };
-  location: null | { id: string; name: string; kind: string; description: string; ambience: string; pointsOfInterest: { name: string; description: string }[]; exits: Exit[]; npcs: { id: string; name: string; appearance: string; attitude: number }[]; changes: { change: string; reason: string; session: number }[] };
+  location: null | {
+    id: string; name: string; kind: string; description: string; ambience: string; pointsOfInterest: { name: string; description: string }[]; exits: Exit[];
+    npcs: { id: string; name: string; appearance: string; attitude: number; portrait: string | null; portraitPending: boolean }[];
+    changes: { change: string; reason: string; session: number }[];
+    image: string | null; imagePending: boolean;
+  };
   foes: Foe[];
   quests: { id: string; title: string; description: string; status: string; current: boolean }[];
   facts: { id: string; kind: string; text: string }[];
   journal: { id: string; kind: string; session: number; text: string; at: string }[];
-  npcs: { id: string; name: string; appearance: string; attitude: number; alive: boolean; companion: boolean; here: boolean; voice: string | null }[];
+  npcs: { id: string; name: string; appearance: string; attitude: number; alive: boolean; companion: boolean; here: boolean; voice: string | null; portrait: string | null }[];
   places: { id: string; name: string; kind: string }[];
   houseRules: { id: string; text: string; active: boolean }[];
   steering: { id: string; text: string }[];

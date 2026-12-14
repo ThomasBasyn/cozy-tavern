@@ -220,6 +220,18 @@
     ctx.fillText("N", size.w / 2, 2);
   }
 
+  // portraits on the tokens: loaded once, the map redraws when one arrives
+  const pics = new Map<string, HTMLImageElement | null>();
+  function portraitImg(url: string): HTMLImageElement | null {
+    if (pics.has(url)) { const im = pics.get(url)!; return im && im.complete && im.naturalWidth ? im : null; }
+    const im = new Image();
+    im.onload = () => schedule();
+    im.onerror = () => pics.set(url, null);
+    im.src = url;
+    pics.set(url, im);
+    return null;
+  }
+
   /** Is this token a valid pick for what the player is aiming? */
   function aimState(t: Token): "ok" | "no" | null {
     if (!targeting) return null;
@@ -258,13 +270,22 @@
     ctx.shadowColor = "rgba(0,0,0,0.6)"; ctx.shadowBlur = 8; ctx.shadowOffsetY = 3;
     ctx.fillStyle = ring; ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
-    const g = ctx.createRadialGradient(cx - R * 0.3, cy - R * 0.35, 1, cx, cy, R * 0.85);
-    g.addColorStop(0, `hsl(${hue} 35% 45%)`); g.addColorStop(1, `hsl(${hue} 40% 18%)`);
-    ctx.fillStyle = t.kind === "hero" ? "#3a2a18" : g;
-    ctx.beginPath(); ctx.arc(cx, cy, R * 0.82, 0, Math.PI * 2); ctx.fill();
-    const initials = t.name.split(/\s+/).filter((w) => !/^(the|of|ser|sir)$/i.test(w)).slice(0, 2).map((w) => w[0]?.toUpperCase()).join("");
-    ctx.fillStyle = t.kind === "hero" ? "#f0d68a" : "#f4ead4"; ctx.font = `700 ${Math.round(R * 0.75)}px Cinzel, serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-    ctx.fillText(initials, cx, cy + 1);
+    const pic = t.portrait ? portraitImg(t.portrait) : null;
+    if (pic) {
+      // the painted portrait inside the ring
+      ctx.save();
+      ctx.beginPath(); ctx.arc(cx, cy, R * 0.84, 0, Math.PI * 2); ctx.clip();
+      ctx.drawImage(pic, cx - R * 0.84, cy - R * 0.84, R * 1.68, R * 1.68);
+      ctx.restore();
+    } else {
+      const g = ctx.createRadialGradient(cx - R * 0.3, cy - R * 0.35, 1, cx, cy, R * 0.85);
+      g.addColorStop(0, `hsl(${hue} 35% 45%)`); g.addColorStop(1, `hsl(${hue} 40% 18%)`);
+      ctx.fillStyle = t.kind === "hero" ? "#3a2a18" : g;
+      ctx.beginPath(); ctx.arc(cx, cy, R * 0.82, 0, Math.PI * 2); ctx.fill();
+      const initials = t.name.split(/\s+/).filter((w) => !/^(the|of|ser|sir)$/i.test(w)).slice(0, 2).map((w) => w[0]?.toUpperCase()).join("");
+      ctx.fillStyle = t.kind === "hero" ? "#f0d68a" : "#f4ead4"; ctx.font = `700 ${Math.round(R * 0.75)}px Cinzel, serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText(initials, cx, cy + 1);
+    }
     if (t.hpMax && t.kind !== "npc") {
       const w = R * 1.8, pct = Math.max(0, Math.min(1, (t.hp ?? 0) / t.hpMax));
       ctx.fillStyle = "rgba(0,0,0,0.7)"; ctx.fillRect(cx - w / 2, cy + R + 3, w, 5);

@@ -8,6 +8,7 @@ export interface ItemInfo {
   armor: { base: number; dexBonus: boolean; maxBonus: number | null; stealthDisadvantage: boolean; strMin: number } | null;
 }
 export interface Hero {
+  portrait: string | null;
   id: string; templateId: string | null; archived: boolean; createdAt: string;
   build: Build;
   state: { hp: number; tempHp: number; inventory: InvItem[]; coinsCp: number; deeds: { title: string; text: string; at: string }[]; campaignId?: string | null; dead?: boolean };

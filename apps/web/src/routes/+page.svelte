@@ -9,7 +9,7 @@
   let hasKey = $state(true);
   let chars = $state<{ id: string; name: string; summary: string; complete: boolean }[]>([]);
   let campaigns = $state<any[]>([]);
-  let heroes = $state<{ id: string; name: string; level: number; className: string; classLabel: string; epithet: string }[]>([]);
+  let heroes = $state<{ id: string; name: string; level: number; className: string; classLabel: string; epithet: string; portrait?: string | null }[]>([]);
 
   $effect(() => {
     api<Budget>("/api/budget").then((b) => (budget = b)).catch(() => {});

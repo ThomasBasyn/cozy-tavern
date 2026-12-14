@@ -2,7 +2,7 @@
   import Emblem from "#lib/hero/Emblem.svelte";
   import { usd } from "#lib/api.ts";
   interface C { id: string; name: string; status: string; session: number; lastPlayedAt: string | null; createdAt: string; location: string | null; turns: number; costUsd: number;
-    hero: { name: string; className: string; summary: string; hp: number; hpMax: number } | null }
+    hero: { name: string; className: string; summary: string; hp: number; hpMax: number; portrait?: string | null } | null }
   let { c }: { c: C } = $props();
   const when = $derived.by(() => {
     const d = new Date(c.lastPlayedAt ?? c.createdAt);
@@ -12,7 +12,7 @@
 </script>
 
 <a class="cc" class:done={c.status === "finished"} href="/campaigns/{c.id}">
-  {#if c.hero}<Emblem name={c.hero.name} className={c.hero.className} size={56} />{/if}
+  {#if c.hero}<Emblem name={c.hero.name} className={c.hero.className} size={56} portrait={c.hero.portrait} />{/if}
   <span class="body">
     <strong>{c.name}</strong>
     <small>{c.hero?.name ?? "No hero"}{c.location ? ` · ${c.location}` : ""}</small>

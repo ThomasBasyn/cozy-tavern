@@ -104,7 +104,7 @@ export async function ensureModelDefaults(): Promise<void> {
   }))).onConflictDoNothing();
 }
 
-async function logCall(row: {
+export async function logCall(row: {
   campaignId?: string | null; task: string; model: string; provider?: string | null; generationId?: string | null;
   promptTokens?: number; completionTokens?: number; costUsd?: number; latencyMs?: number;
   status: "ok" | "error" | "fallback"; error?: string | null;

@@ -2,6 +2,7 @@
  * The persistent world. A location is generated ONCE, stored as canon (base_data),
  * and only changes through logged world_events (applied into current_state).
  */
+import { autoPaint } from "./art.js";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db/client.js";
@@ -108,11 +109,15 @@ export async function createLocation(campaignId: string, spec: LocationSpec, ses
       else await db.insert(locationConnections).values({ campaignId, fromLocationId: id, toLocationId: from.locationId, label: `Back to ${origin?.name ?? "where you came from"}`, kind: "path" });
     }
   }
+  const met: string[] = [];
   for (const n of spec.npcs) {
     const guessed = guessTraits(`${n.role} ${n.appearance} ${n.personality}`);
     const voice = { ...pickVoice({ gender: n.gender ?? guessed.gender, age: n.age ?? guessed.age, timbre: n.timbre ?? guessed.timbre }, `${campaignId}:${n.name}`), sure: n.gender === "male" || n.gender === "female" };
-    await db.insert(npcs).values({ campaignId, name: n.name, appearance: n.appearance, personality: `${n.role ? n.role + ". " : ""}${n.personality}`, attitude: n.attitude, homeLocationId: id, currentLocationId: id, voiceId: formatSpec(voice) });
+    const [row] = await db.insert(npcs).values({ campaignId, name: n.name, appearance: n.appearance, personality: `${n.role ? n.role + ". " : ""}${n.personality}`, attitude: n.attitude, homeLocationId: id, currentLocationId: id, voiceId: formatSpec(voice) }).returning({ id: npcs.id });
+    met.push(row!.id);
   }
+  // portraits and a picture of the place, in the background (as the settings allow)
+  void autoPaint({ place: id, npcs: met });
   for (const s of spec.secrets) {
     await db.insert(facts).values({ campaignId, kind: "secret", text: `${spec.name}: ${s}`, subjectRefs: [{ type: "location", id }] });
   }
@@ -165,7 +170,8 @@ export async function locationCanon(locationId: string) {
       label: e.label, direction: e.direction, kind: e.kind, leadsTo: targetRows.find((t) => t.id === e.toLocationId)?.name ?? null,
       blocked: (e.state as { blocked?: string })?.blocked ?? null,
     })),
-    npcs: present.map((n) => ({ id: n.id, name: n.name, appearance: n.appearance, personality: n.personality, attitude: n.attitude, isCompanion: n.isCompanion })),
+    npcs: present.map((n) => ({ id: n.id, name: n.name, appearance: n.appearance, personality: n.personality, attitude: n.attitude, isCompanion: n.isCompanion, portraitAssetId: n.portraitAssetId })),
+    imageAssetId: loc.imageAssetId,
     changes: state.changes ?? [],
     firstVisitedSession: loc.firstVisitedSession,
   };

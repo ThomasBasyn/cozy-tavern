@@ -6,7 +6,7 @@
 
   interface Opts {
     personas: { id: string; name: string; style: string }[];
-    heroes: { id: string; name: string; summary: string; className: string; busy: boolean; dead: boolean }[];
+    heroes: { id: string; name: string; summary: string; className: string; busy: boolean; dead: boolean; portrait?: string | null }[];
   }
   let opts = $state<Opts | null>(null);
   let error = $state("");
@@ -83,7 +83,7 @@
       <div class="heroes">
         {#each opts.heroes as h (h.id)}
           <button class="hero" class:sel={heroId === h.id} disabled={h.busy || h.dead} onclick={() => (heroId = h.id)}>
-            <Emblem name={h.name} className={h.className} size={52} />
+            <Emblem name={h.name} className={h.className} size={52} portrait={h.portrait} />
             <span><strong>{h.name}</strong><small>{h.summary.startsWith(`${h.name} · `) ? h.summary.slice(h.name.length + 3) : h.summary}</small>
               {#if h.busy}<small class="faint">On another adventure</small>{:else if h.dead}<small class="faint">Fallen</small>{/if}</span>
           </button>

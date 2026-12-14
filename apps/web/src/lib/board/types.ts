@@ -5,6 +5,7 @@ export interface Token {
   id: string; kind: "hero" | "npc" | "foe"; name: string; x: number; y: number; hp?: number; hpMax?: number;
   /** in a fight */
   side?: "party" | "foe" | "neutral"; down?: boolean; current?: boolean; ally?: boolean; conditions?: string[];
+  portrait?: string | null;
 }
 
 export interface CombatLog { i: number; round: number; actor: string; side: string; text: string; rolls: Roll[] }

@@ -24,9 +24,10 @@ import { deriveHeroSheet, type HeroState, type InvItem } from "./hero.js";
 import { DM_TOOLS, finishSchema, foesLine, runTool, srdItemIndex, type FinishPayload, type Foe, type RollEvent, type ToolContext } from "./dm-tools.js";
 import { formatSpec, guessTraits, pickVoice, segmentNarration } from "../ai/voice.js";
 import { canonText, createLocation, findLocationByName, generateLocation, linkPlaces, locationCanon, parseJsonLoose, recordWorldEvent } from "./world.js";
-import { addToFight, combatView, encounterOf, finishFight, refreshHero, resolveDying, saveFight, tokensOf } from "./combat/service.js";
+import { addToFight, combatView, encounterOf, finishFight, portraitsOf, refreshHero, resolveDying, saveFight, tokensOf } from "./combat/service.js";
 import { advance, all, current, say, syncHeroOut, up, type Env } from "./combat/engine.js";
 import type { Encounter } from "./combat/types.js";
+import { autoPaint, turnsSinceMoment } from "./art.js";
 
 /** Tools the DM can't use while a fight runs on the board (the board does these). */
 const FIGHT_LOCKED = new Set(["hero_attack", "enemy_attack", "damage_foe", "cast_spell", "death_save", "move_hero", "enter_location"]);
@@ -323,7 +324,7 @@ export async function playTurn(campaignId: string, userId: string, input: TurnIn
           syncHeroOut(enc, play.state);
           const fresh = enc.log.slice(from);
           for (const l of fresh) for (const ev of l.rolls) { rollEvents.push(ev); emit("roll", ev); }
-          emit("combat", { combat: combatView(r.env, enc, play, ctxData.sheet), tokens: tokensOf(enc, r.env, null) });
+          emit("combat", { combat: combatView(r.env, enc, play, ctxData.sheet), tokens: tokensOf(enc, r.env, null, await portraitsOf(enc, play)) });
           emit("hero", { hp: play.state.hp, tempHp: play.state.tempHp, dead: !!play.state.dead });
           await saveFight(c.id, play, enc, r.env, r.b.id, 0);
           emit("board", { fight: true });
@@ -514,6 +515,13 @@ Narrate how the fight breaks out and exactly these results (no other hits, misse
       hero: { hp: play.state.hp, tempHp: play.state.tempHp, dead: !!play.state.dead, coinsCp: play.state.coinsCp, xp: play.state.xp ?? 0 },
     });
 
+    // pictures: the hero's portrait once, and a big moment when the DM marked one
+    const illustrate = finish.illustrate?.trim();
+    void (async () => {
+      const moment = illustrate && (await turnsSinceMoment(c.id)) >= 6 ? { campaignId: c.id, turnId: applied.dmTurnId, hint: illustrate } : undefined;
+      await autoPaint({ hero: play.hero.id, moment });
+    })().catch(() => 0);
+
     // memory upkeep after the reply is complete (doesn't block the player)
     maybeSummarize(c.id).catch((e) => console.error("summary failed:", (e as Error).message))
       .finally(() => indexCampaign(c.id).catch((e) => console.warn("memory indexing failed:", (e as Error).message)));
@@ -590,10 +598,11 @@ async function applyFinish(play: NonNullable<Awaited<ReturnType<typeof loadPlay>
     if (await findNpc(c.id, n.name)) continue;
     const guessed = guessTraits(`${n.role ?? ""} ${n.appearance} ${n.personality}`);
     const voice = { ...pickVoice({ ...guessed, ...Object.fromEntries(Object.entries(n.voice ?? {}).filter(([, v]) => v)) }, `${c.id}:${n.name}`), sure: n.voice?.gender === "male" || n.voice?.gender === "female" };
-    await db.insert(npcs).values({
+    const [row] = await db.insert(npcs).values({
       campaignId: c.id, name: n.name.slice(0, 80), appearance: n.appearance.slice(0, 600), personality: `${n.role ? n.role + ". " : ""}${n.personality}`.slice(0, 600),
       attitude: Math.max(-5, Math.min(5, n.attitude ?? 0)), homeLocationId: locationId, currentLocationId: locationId, voiceId: formatSpec(voice),
-    });
+    }).returning({ id: npcs.id });
+    void autoPaint({ npcs: [row!.id] });
     lines.push(`Met ${n.name}`);
   }
 

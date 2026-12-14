@@ -43,6 +43,13 @@
       "when": 1797186848215,
       "tag": "0005_campaign_play",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797259859079,
+      "tag": "0006_images",
+      "breakpoints": true
     }
   ]
 }
