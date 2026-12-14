@@ -12,6 +12,7 @@ import { buildSchema } from "../game/character.js";
 import { deriveHeroSheet, type HeroState } from "../game/hero.js";
 import { locationCanon } from "../game/world.js";
 import { endSession, isBusy, playTurn } from "../game/turn.js";
+import { displayBlocks } from "../ai/voice.js";
 
 const createSchema = z.object({
   name: z.string().trim().min(1).max(80),
@@ -187,10 +188,20 @@ export async function campaignRoutes(app: FastifyInstance): Promise<void> {
     const page = rows.slice(0, limit).reverse();
     const ids = page.map((t) => t.id);
     const rs = ids.length ? await db.select().from(rolls).where(inArray(rolls.turnId, ids)).orderBy(asc(rolls.createdAt)) : [];
+    const people = await db.select({ id: npcs.id, name: npcs.name, portrait: npcs.portraitAssetId }).from(npcs).where(eq(npcs.campaignId, c.id));
+    const speakers = people.map((n) => ({ id: n.id, name: n.name }));
+    const blocksOf = (t: typeof page[number]) => {
+      if (t.kind !== "dm") return [];
+      const hints = ((t.stateDelta as { finish?: { dialogue?: { speaker: string; first_words: string }[] } } | null)?.finish?.dialogue) ?? [];
+      return displayBlocks(t.content, speakers, hints).map((b) => ({
+        speaker: b.speaker ? { id: b.speaker.id, name: b.speaker.name, portrait: people.find((n) => n.id === b.speaker!.id)?.portrait ? `/api/assets/${people.find((n) => n.id === b.speaker!.id)!.portrait}` : null } : null,
+        unknown: !!b.unknown, parts: b.parts,
+      }));
+    };
     return {
       more,
       turns: page.map((t) => ({
-        id: t.id, kind: t.kind, content: t.content, mood: t.mood, at: t.createdAt,
+        id: t.id, kind: t.kind, content: t.content, mood: t.mood, at: t.createdAt, blocks: blocksOf(t),
         ooc: t.kind === "ooc", oocAnswer: t.kind === "ooc" && !!(t.stateDelta as { answer?: boolean } | null)?.answer,
         changes: ((t.stateDelta as { changes?: string[] } | null)?.changes) ?? [],
         rolls: rs.filter((r) => r.turnId === t.id).map((r) => ({ id: r.id, kind: r.kind, label: r.label, formula: r.formula, dice: r.dice, modifier: r.modifier, total: r.total, dc: r.dc, success: r.success, advantage: r.advantage })),

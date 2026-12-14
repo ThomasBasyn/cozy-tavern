@@ -123,17 +123,18 @@ function chunk(text: string, max = 320): string[] {
   return out;
 }
 
+interface Part { kind: "n" | "q"; text: string; speaker: Speaker | null }
+
 /**
- * Turn DM text into narrator and character lines. Quoted speech is attributed to an NPC by
+ * Find quoted speech and who says it. A quote is attributed by
  * (1) the DM's own dialogue hints, (2) a name right after the quote ("..." Marta says),
  * (3) a name just before it (Marta leans in: "..."), (4) the previous speaker in the same paragraph.
  */
-export function segmentNarration(text: string, npcs: Speaker[], hints: { speaker: string; first_words: string }[] = []): Segment[] {
-  const out: Segment[] = [];
+export function parseDialogue(text: string, npcs: Speaker[], hints: { speaker: string; first_words: string }[] = []): Part[][] {
   const names = npcs.flatMap((n) => {
     const first = n.name.split(/\s+/)[0]!;
     const forms = [n.name];
-    if (first.length > 2 && !/^(the|old|young|ser|sir|lady|lord|brother|sister|mother|father)$/i.test(first)) forms.push(first);
+    if (first.length > 2 && !/^(the|old|young|ser|sir|lady|lord|brother|sister|mother|father|deacon|captain)$/i.test(first)) forms.push(first);
     return forms.map((f) => ({ form: f.toLowerCase(), npc: n }));
   }).sort((a, b) => b.form.length - a.form.length);
 
@@ -159,36 +160,41 @@ export function segmentNarration(text: string, npcs: Speaker[], hints: { speaker
     return null;
   };
 
-  for (const para of text.split(/\n{2,}/)) {
+  return text.split(/\n{2,}/).map((para) => {
     const re = /["“]([^"”]{2,}?)["”]/g;
     let last = 0;
     let prevSpeaker: Speaker | null = null;
     let m: RegExpExecArray | null;
-    const parts: { kind: "n" | "q"; text: string; start: number; end: number }[] = [];
+    const raw: { kind: "n" | "q"; text: string; start: number; end: number }[] = [];
     while ((m = re.exec(para))) {
-      if (m.index > last) parts.push({ kind: "n", text: para.slice(last, m.index), start: last, end: m.index });
-      parts.push({ kind: "q", text: m[1]!, start: m.index, end: m.index + m[0].length });
+      if (m.index > last) raw.push({ kind: "n", text: para.slice(last, m.index), start: last, end: m.index });
+      raw.push({ kind: "q", text: m[1]!, start: m.index, end: m.index + m[0].length });
       last = m.index + m[0].length;
     }
-    if (last < para.length) parts.push({ kind: "n", text: para.slice(last), start: last, end: para.length });
-
-    for (let i = 0; i < parts.length; i++) {
-      const p = parts[i]!;
-      if (p.kind === "n") {
-        const t = clean(p.text);
-        if (t.replace(/[^a-z0-9]/gi, "").length > 1) for (const c of chunk(t)) out.push({ text: c, speaker: null });
-        continue;
-      }
+    if (last < para.length) raw.push({ kind: "n", text: para.slice(last), start: last, end: para.length });
+    return raw.map((p) => {
+      if (p.kind === "n") return { kind: "n" as const, text: p.text, speaker: null };
       const after = para.slice(p.end, p.end + 70);
       const before = para.slice(Math.max(0, p.start - 140), p.start);
-      const tagAfter = /^[,!?.\s—-]*(?:\s*(?:says|said|asks|asked|replies|replied|mutters|muttered|growls|whispers|calls|shouts|adds|snaps|laughs|sighs)\b)?/i.test(after) ? findName(after.split(/[.!?]/)[0] ?? "", false) : null;
+      const tagAfter = /^[,!?.\s—-]*/.test(after) ? findName(after.split(/[.!?]/)[0] ?? "", false) : null;
       const speaker: Speaker | null = hintFor(p.text) ?? tagAfter ?? findName(before.split(/["”]/).pop() ?? before, true) ?? prevSpeaker;
       prevSpeaker = speaker;
+      return { kind: "q" as const, text: p.text, speaker };
+    });
+  });
+}
+
+/** Turn DM text into narrator and character lines for the voices. */
+export function segmentNarration(text: string, npcs: Speaker[], hints: { speaker: string; first_words: string }[] = []): Segment[] {
+  const out: Segment[] = [];
+  for (const parts of parseDialogue(text, npcs, hints)) {
+    for (const p of parts) {
       const t = clean(p.text);
-      if (t) for (const c of chunk(t)) out.push({ text: c, speaker, quote: true });
+      if (p.kind === "n") { if (t.replace(/[^a-z0-9]/gi, "").length > 1) for (const c of chunk(t)) out.push({ text: c, speaker: null }); }
+      else if (t) for (const c of chunk(t)) out.push({ text: c, speaker: p.speaker, quote: true });
     }
   }
-  // merge tiny narrator fragments ("she says.") into neighbours to avoid choppy audio
+  // merge neighbours with the same voice to avoid choppy audio
   const merged: Segment[] = [];
   for (const s of out) {
     const prev = merged[merged.length - 1];
@@ -196,6 +202,71 @@ export function segmentNarration(text: string, npcs: Speaker[], hints: { speaker
     else merged.push({ ...s });
   }
   return merged;
+}
+
+/** A block of the story shown with one speaker's portrait: the DM (speaker null) or a character. */
+export interface Block { speaker: Speaker | null; unknown?: boolean; parts: { kind: "n" | "q"; text: string }[] }
+
+/**
+ * Group the story for display. A paragraph without speech is the DM's. A paragraph with speech
+ * goes to the character who speaks; the narration around their lines stays in their block, so
+ * the text still reads as written. When a second character speaks in the same paragraph, a new
+ * block starts at the narration right before their line.
+ */
+export function displayBlocks(text: string, npcs: Speaker[], hints: { speaker: string; first_words: string }[] = []): Block[] {
+  const blocks: Block[] = [];
+  const sentences = (t: string) => t.match(/[^.!?…]+[.!?…]+["'”’)]*\s*|[^.!?…]+$/g) ?? [t];
+  const dm = (t: string) => {
+    if (!t.trim()) return;
+    const prev = blocks[blocks.length - 1];
+    if (prev && !prev.speaker && !prev.unknown) prev.parts.push({ kind: "n", text: t });
+    else blocks.push({ speaker: null, parts: [{ kind: "n", text: t }] });
+  };
+  const key = (sp: Speaker | null) => sp?.id ?? "?";
+
+  for (const parts of parseDialogue(text, npcs, hints)) {
+    if (!parts.some((p) => p.kind === "q")) {
+      dm(parts.map((p) => p.text).join("").trim());
+      // keep paragraphs apart
+      if (blocks.length) blocks[blocks.length - 1]!.parts.push({ kind: "n", text: "\n\n" });
+      continue;
+    }
+    let cur: Block | null = null;
+    let pending = "";
+    for (const p of parts) {
+      if (p.kind === "n") { pending += p.text; continue; }
+      if (!cur || key(cur.speaker) !== key(p.speaker)) {
+        let lead = pending;
+        // a short tag right after the previous speaker's line ("she says.") stays with them
+        if (cur && lead.trim()) {
+          const [tag, ...rest] = sentences(lead);
+          if (tag && tag.trim().length <= 60) { cur.parts.push({ kind: "n", text: tag }); lead = rest.join(""); }
+        }
+        // scene-setting before someone speaks belongs to the DM; only the last sentence leads into their line
+        const ss = sentences(lead).filter((x) => x.trim());
+        if (ss.length > 1) { dm(ss.slice(0, -1).join("")); lead = ss[ss.length - 1]!; }
+        cur = { speaker: p.speaker, unknown: !p.speaker, parts: lead.trim() ? [{ kind: "n", text: lead }] : [] };
+        blocks.push(cur);
+      } else if (pending) cur.parts.push({ kind: "n", text: pending });
+      pending = "";
+      cur.parts.push({ kind: "q", text: p.text });
+    }
+    if (cur && pending.trim()) {
+      // after the last line: the tag stays, anything longer goes back to the DM
+      const [tag, ...rest] = sentences(pending);
+      if (tag && tag.trim().length <= 80) { cur.parts.push({ kind: "n", text: tag }); dm(rest.join("")); }
+      else dm(pending);
+    }
+    if (blocks.length) {
+      const lastB = blocks[blocks.length - 1]!;
+      if (!lastB.speaker && !lastB.unknown) lastB.parts.push({ kind: "n", text: "\n\n" });
+    }
+  }
+  for (const b of blocks) {
+    b.parts = b.parts.filter((x) => x.text.trim() || x.text === "\n\n");
+    while (b.parts.length && b.parts[b.parts.length - 1]!.text === "\n\n") b.parts.pop();
+  }
+  return blocks.filter((b) => b.parts.some((x) => x.text.trim()));
 }
 
 /* -------------------------------------------------------------- synthesis */

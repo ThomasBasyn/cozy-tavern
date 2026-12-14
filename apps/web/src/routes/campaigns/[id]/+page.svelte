@@ -3,7 +3,9 @@
   import { tick } from "svelte";
   import { api } from "#lib/api.ts";
   import { postStream } from "#lib/campaign/stream.ts";
-  import { MOODS, prose, type CampaignView, type Roll, type Turn } from "#lib/campaign/types.ts";
+  import { MOODS, inline, prose, type Block, type CampaignView, type Roll, type Turn } from "#lib/campaign/types.ts";
+  import Avatar from "#lib/campaign/Avatar.svelte";
+  import Emblem from "#lib/hero/Emblem.svelte";
   import RollCard from "#lib/campaign/RollCard.svelte";
   import ScenePanel from "#lib/campaign/ScenePanel.svelte";
   import HeroPanel from "#lib/campaign/HeroPanel.svelte";
@@ -33,6 +35,8 @@
     api<{ voiceOn: boolean; voiceVolume: number }>("/api/settings").then((st) => { autoRead = st.voiceOn; narrator.volume = st.voiceVolume; }).catch(() => {});
     return () => narrator.stop();
   });
+  const voiceName = (b: Block) => b.speaker?.name ?? (b.unknown ? "Someone" : "Narrator");
+  const speaking = (t: Turn, b: Block) => narrator.turnId === t.id && !narrator.loading && narrator.speaker === voiceName(b);
   function toggleRead(turnId: string) {
     narrator.unlock();
     if (narrator.turnId === turnId) narrator.stop();
@@ -78,7 +82,7 @@
     error = "";
     const tmpId = `tmp-${Date.now()}`;
     if (kind !== "start") {
-      turns = [...turns, { id: tmpId, kind: kind === "ooc" ? "ooc" : "player", content: text, mood: null, at: new Date().toISOString(), ooc: kind === "ooc", oocAnswer: false, changes: [], rolls: [] }];
+      turns = [...turns, { id: tmpId, kind: kind === "ooc" ? "ooc" : "player", content: text, mood: null, at: new Date().toISOString(), ooc: kind === "ooc", oocAnswer: false, changes: [], rolls: [], blocks: [] }];
     }
     live = { kind: kind === "ooc" ? "ooc" : "dm", text: "", rolls: [], status: kind === "start" ? "The Dungeon Master gathers their notes…" : "", changes: [] };
     input = "";
@@ -163,14 +167,29 @@
 
         {#each turns as t (t.id)}
           {#if t.kind === "player"}
-            <div class="you"><p>{t.content}</p></div>
+            <div class="you">
+              <p>{t.content}</p>
+              {#if hero}<div class="who"><Emblem name={hero.name} className={hero.build.className} size={40} /><small>{hero.name.split(" ")[0]}</small></div>{/if}
+            </div>
           {:else if t.kind === "ooc"}
             <div class="ooc" class:answer={t.oocAnswer}><small>{t.oocAnswer ? "DM (out of character)" : "You (out of character)"}</small><p>{t.content}</p></div>
           {:else if t.kind === "dm"}
             <article class="dm" class:reading={narrator.turnId === t.id}>
               <button class="speak" class:on={narrator.turnId === t.id} onclick={() => toggleRead(t.id)} aria-label={narrator.turnId === t.id ? "Stop reading" : "Read aloud"} title={narrator.turnId === t.id ? "Stop" : "Read aloud"}>{narrator.turnId === t.id ? "■" : "▶"}</button>
               {#if t.rolls.length}<div class="rolls">{#each t.rolls as r (r.id)}<RollCard roll={r} />{/each}</div>{/if}
-              {#each prose(t.content) as p, i (i)}<p>{@html p}</p>{/each}
+              {#if t.blocks?.length}
+                {#each t.blocks as b, bi (bi)}
+                  <div class="line" class:npc={!!b.speaker || b.unknown} class:speaking={speaking(t, b)}>
+                    <div class="who">
+                      <Avatar name={b.speaker?.name ?? (b.unknown ? "Someone" : "DM")} portrait={b.speaker?.portrait} kind={b.speaker ? "npc" : b.unknown ? "unknown" : "dm"} />
+                      <small>{b.speaker?.name ?? (b.unknown ? "Someone" : "DM")}</small>
+                    </div>
+                    <p class="said">{#each b.parts as part, pi (pi)}{#if part.kind === "q"}<span class="q">“{@html inline(part.text)}”</span>{:else}<span class="n">{@html inline(part.text)}</span>{/if}{/each}</p>
+                  </div>
+                {/each}
+              {:else}
+                {#each prose(t.content) as p, i (i)}<p>{@html p}</p>{/each}
+              {/if}
               {#if t.changes.length}<div class="changes">{#each t.changes as ch, i (i)}<span>{ch}</span>{/each}</div>{/if}
             </article>
           {/if}
@@ -179,8 +198,13 @@
         {#if live}
           <article class="dm live" class:oocl={live.kind === "ooc"}>
             {#if live.rolls.length}<div class="rolls">{#each live.rolls as r (r.id)}<RollCard roll={r} />{/each}</div>{/if}
-            {#each prose(live.text) as p, i (i)}<p>{@html p}</p>{/each}
-            {#if live.status || !live.text}<p class="status"><span class="dots"><i></i><i></i><i></i></span> {live.status || (live.rolls.length ? "The dice settle…" : "The DM considers…")}</p>{/if}
+            <div class="line">
+              <div class="who"><Avatar name="DM" kind="dm" /><small>DM</small></div>
+              <div class="said">
+                {#each prose(live.text) as p, i (i)}<p>{@html p}</p>{/each}
+                {#if live.status || !live.text}<p class="status"><span class="dots"><i></i><i></i><i></i></span> {live.status || (live.rolls.length ? "The dice settle…" : "The DM considers…")}</p>{/if}
+              </div>
+            </div>
           </article>
         {/if}
 
@@ -240,7 +264,7 @@
 
   .log { flex: 1; overflow-y: auto; padding: 1.2rem clamp(0.9rem, 3vw, 2.2rem) 1rem; scroll-behavior: auto; overscroll-behavior: contain; }
   .older { display: block; margin: 0 auto 1rem; font-size: 0.72rem; }
-  .dm { margin: 0 0 1.3rem; max-width: 46rem; position: relative; padding-right: 2rem; }
+  .dm { margin: 0 0 1.3rem; max-width: 50rem; position: relative; padding-right: 2rem; }
   .dm.reading { border-left: 2px solid var(--gold-dim); padding-left: 0.8rem; margin-left: -0.9rem; }
   .speak { position: absolute; top: 0; right: 0; width: 1.8rem; height: 1.8rem; padding: 0; justify-content: center; border-radius: 50%; background: transparent; color: var(--gold-dim); border: 1px solid var(--line); font-size: 0.65rem; opacity: 0.55; }
   .dm:hover .speak, .speak.on { opacity: 1; }
@@ -254,15 +278,28 @@
   .eq i:nth-child(2) { animation-delay: 0.2s; } .eq i:nth-child(3) { animation-delay: 0.4s; }
   @keyframes eq { 0%, 100% { height: 25%; } 50% { height: 100%; } }
   .dm p { font-size: 1.08rem; line-height: 1.6; margin: 0 0 0.7rem; }
-  .dm p:first-of-type::first-letter { font-family: var(--font-display); color: var(--gold); }
-  .you { display: flex; justify-content: flex-end; margin: 0 0 1.1rem; }
+  .line { display: grid; grid-template-columns: 4.2rem minmax(0, 1fr); gap: 0.7rem; align-items: start; margin-bottom: 0.9rem; transition: background 0.3s; border-radius: 10px; }
+  .who { display: flex; flex-direction: column; align-items: center; gap: 0.2rem; text-align: center; padding-top: 0.15rem; }
+  .who small { font-family: var(--font-display); font-size: 0.6rem; letter-spacing: 0.05em; color: var(--gold-2); line-height: 1.15; max-width: 4.2rem; overflow-wrap: anywhere; }
+  .said { margin: 0; }
+  .said p { margin: 0 0 0.7rem; }
+  .dm p.said, .said p { font-size: 1.08rem; line-height: 1.6; }
+  .line.npc .said { background: #2c211955; border: 1px solid #4a3a2855; border-radius: 4px 12px 12px 12px; padding: 0.45rem 0.8rem; }
+  .line.npc .n { color: var(--ink-dim); font-style: italic; }
+  .line.npc .q { color: var(--ink); }
+  .line.speaking .said { border-color: var(--gold); box-shadow: 0 0 14px #d8b46a33; }
+  .line.speaking .who small { color: var(--gold); }
+  .dm p:first-of-type::first-letter { font-family: inherit; color: inherit; }
+  .you { display: flex; justify-content: flex-end; align-items: flex-start; gap: 0.7rem; margin: 0 0 1.1rem; }
+  .you .who { width: 4.2rem; }
   .you p { max-width: 80%; margin: 0; padding: 0.5rem 0.85rem; border-radius: 14px 14px 4px 14px; background: #2c2119; border: 1px solid var(--gold-dim); font-style: italic; color: var(--ink); white-space: pre-wrap; }
   .ooc { margin: 0 0 1rem; padding: 0.4rem 0.8rem; border-left: 2px dashed var(--line); color: var(--ink-dim); font-size: 0.95rem; }
   .ooc small { font-family: var(--font-display); font-size: 0.6rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-faint); }
   .ooc p { margin: 0.1rem 0 0; white-space: pre-wrap; }
   .ooc.answer { border-left-color: #86b0c9; }
   .oocl p { color: var(--ink-dim); font-size: 0.98rem; }
-  .rolls { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-bottom: 0.6rem; }
+  .rolls { display: flex; flex-wrap: wrap; gap: 0.35rem; margin: 0 0 0.6rem 4.9rem; }
+  .changes { margin-left: 4.9rem; }
   .changes { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-top: -0.2rem; }
   .changes span { font-size: 0.75rem; color: var(--gold-2); border: 1px solid #8a6e3a66; border-radius: 99px; padding: 0.05rem 0.55rem; background: #d8b46a0d; }
   .status { color: var(--ink-faint); font-style: italic; font-size: 0.95rem !important; }
@@ -300,6 +337,10 @@
     .sheet-handle { display: flex; justify-content: flex-end; padding: 0.4rem 0.6rem 0; }
     .scrim { display: block; position: fixed; inset: 0; background: #0008; z-index: 39; }
     .dm p { font-size: 1.02rem; }
+    .line { grid-template-columns: 3.2rem minmax(0, 1fr); gap: 0.5rem; }
+    .who small { max-width: 3.2rem; font-size: 0.55rem; }
+    .you .who { width: 3.2rem; }
+    .rolls, .changes { margin-left: 0; }
     .log { padding-top: 0.9rem; }
   }
 </style>

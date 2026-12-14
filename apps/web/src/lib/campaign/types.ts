@@ -5,6 +5,12 @@ export interface Roll {
 export interface Turn {
   id: string; kind: "player" | "dm" | "system" | "ooc"; content: string; mood: string | null; at: string;
   ooc: boolean; oocAnswer: boolean; changes: string[]; rolls: Roll[];
+  blocks: Block[];
+}
+export interface Block {
+  speaker: { id: string; name: string; portrait: string | null } | null;
+  unknown: boolean;
+  parts: { kind: "n" | "q"; text: string }[];
 }
 export interface Foe { id: string; name: string; ac: number; hp: number; hpMax: number; down: boolean }
 export interface Exit { label: string; direction: string | null; kind: string | null; leadsTo: string | null; blocked: string | null }
@@ -49,6 +55,12 @@ export const coins = (cp: number) => {
 
 export const clock = (t: { day: number; minute: number }) =>
   `Day ${t.day}, ${String(Math.floor(t.minute / 60)).padStart(2, "0")}:${String(t.minute % 60).padStart(2, "0")}`;
+
+/** Light markdown for one line of text (no paragraphs). */
+export function inline(text: string): string {
+  const esc = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return esc.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/(^|[^*])\*([^*\n]+?)\*(?!\*)/g, "$1<em>$2</em>").replace(/\n/g, "<br>");
+}
 
 /** Light markdown for narration: escape everything, then **bold** and *italic*. */
 export function prose(text: string): string[] {

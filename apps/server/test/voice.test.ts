@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 process.env.DATABASE_URL ??= "postgres://x@localhost/x";
 process.env.SESSION_SECRET ??= "x".repeat(64);
 process.env.ENCRYPTION_KEY ??= "0".repeat(64);
-const { segmentNarration, pickVoice, parseSpec, formatSpec, guessTraits } = await import("../src/ai/voice.js");
+const { segmentNarration, displayBlocks, pickVoice, parseSpec, formatSpec, guessTraits } = await import("../src/ai/voice.js");
 
 const npcs = [{ id: "m", name: "Marta Quill" }, { id: "p", name: "Pip the courier" }, { id: "h", name: "Ser Hollis" }];
 
@@ -31,6 +31,18 @@ describe("narration segments", () => {
     const segs = segmentNarration(long, npcs);
     expect(segs.length).toBeGreaterThan(1);
     expect(segs.every((s) => s.text.length <= 340 && !s.text.includes("*"))).toBe(true);
+  });
+});
+
+describe("display blocks", () => {
+  it("gives scene-setting to the DM and each speaker their own block", () => {
+    const text = `Rain lashes the windows. Marta leans over the bar. "You look half-drowned," she says.\n\nThe door bangs open. "Please, help!" Pip cries. The fire gutters.\n\nThe room falls quiet.`;
+    const b = displayBlocks(text, npcs);
+    expect(b.map((x) => x.speaker?.name ?? "DM")).toEqual(["DM", "Marta Quill", "Pip the courier", "DM"]);
+    expect(b[0]!.parts.map((p) => p.text).join("")).toContain("Rain lashes");
+    expect(b[1]!.parts.some((p) => p.kind === "q" && p.text.startsWith("You look"))).toBe(true);
+    expect(b[3]!.parts.map((p) => p.text).join("")).toContain("The fire gutters.");
+    expect(b[3]!.parts.map((p) => p.text).join("")).toContain("The room falls quiet.");
   });
 });
 
