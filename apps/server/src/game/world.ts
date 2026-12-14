@@ -7,6 +7,7 @@ import { z } from "zod";
 import { db } from "../db/client.js";
 import { campaigns, locations, locationConnections, npcs, worldEvents, quests, facts } from "../db/schema.js";
 import { chat } from "../ai/openrouter.js";
+import { formatSpec, guessTraits, pickVoice } from "../ai/voice.js";
 
 /* ---------------------------------------------------------------- types */
 
@@ -20,6 +21,7 @@ export const locationSpecSchema = z.object({
   npcs: z.array(z.object({
     name: z.string().max(60), role: z.string().max(80).default(""), appearance: z.string().max(400), personality: z.string().max(400),
     attitude: z.number().int().min(-5).max(5).default(0),
+    gender: z.string().optional(), age: z.string().optional(), timbre: z.string().optional(),
   })).max(6).default([]),
   secrets: z.array(z.string().max(300)).max(4).default([]),
 });
@@ -46,7 +48,7 @@ Return ONE JSON object:
   "ambience" (one line: mood, typical sounds),
   "pointsOfInterest": [{ "name", "description" }] (2-5),
   "exits": [{ "label" (e.g. "Oak door to the street"), "direction", "kind" (door, path, stairs, road, tunnel, portal), "hidden": false }] (1-5),
-  "npcs": [{ "name", "role", "appearance", "personality", "attitude" (-5..5) }] (0-4, only people who are plausibly here now),
+  "npcs": [{ "name", "role", "appearance", "personality", "attitude" (-5..5), "gender" ("male"|"female"), "age" ("young"|"adult"|"old"), "timbre" ("deep"|"warm"|"bright"|"rough"|"soft") }] (0-4, only people who are plausibly here now),
   "secrets": [ "facts the DM knows but the player doesn't yet" ] (0-2) }
 Stay consistent with the world notes and the way the player arrived. No modern objects. JSON only.`;
 
@@ -107,7 +109,9 @@ export async function createLocation(campaignId: string, spec: LocationSpec, ses
     }
   }
   for (const n of spec.npcs) {
-    await db.insert(npcs).values({ campaignId, name: n.name, appearance: n.appearance, personality: `${n.role ? n.role + ". " : ""}${n.personality}`, attitude: n.attitude, homeLocationId: id, currentLocationId: id });
+    const guessed = guessTraits(`${n.role} ${n.appearance} ${n.personality}`);
+    const voice = pickVoice({ gender: n.gender ?? guessed.gender, age: n.age ?? guessed.age, timbre: n.timbre ?? guessed.timbre }, `${campaignId}:${n.name}`);
+    await db.insert(npcs).values({ campaignId, name: n.name, appearance: n.appearance, personality: `${n.role ? n.role + ". " : ""}${n.personality}`, attitude: n.attitude, homeLocationId: id, currentLocationId: id, voiceId: formatSpec(voice) });
   }
   for (const s of spec.secrets) {
     await db.insert(facts).values({ campaignId, kind: "secret", text: `${spec.name}: ${s}`, subjectRefs: [{ type: "location", id }] });

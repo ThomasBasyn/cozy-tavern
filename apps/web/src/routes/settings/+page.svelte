@@ -136,6 +136,14 @@
       costs = await api<Costs>("/api/costs");
     });
   }
+
+  let tts = $state<{ ok: boolean; voices: number; error?: string } | null>(null);
+  $effect(() => { api<{ ok: boolean; voices: number; error?: string }>("/api/tts/status").then((r) => (tts = r)).catch((e) => (tts = { ok: false, voices: 0, error: e.message })); });
+  function testVoice() {
+    const a = new Audio(`/api/tts/preview?voice=${encodeURIComponent("bm_george@1")}&text=${encodeURIComponent("Welcome to the Cozy Tavern. Pull up a chair, the fire is warm and the stories are long.")}`);
+    a.volume = s?.voiceVolume ?? 0.9;
+    a.play().catch(() => {});
+  }
 </script>
 
 <h1>Settings</h1>
@@ -280,13 +288,18 @@
         <input id="mv" type="range" min="0" max="1" step="0.05" bind:value={s.musicVolume} />
       </div>
       <div>
-        <label for="von">Voice narration</label>
+        <label for="von">Read the DM aloud</label>
         <select id="von" bind:value={s.voiceOn}>
-          <option value={false}>Off</option>
-          <option value={true}>On (from phase 3)</option>
+          <option value={false}>Only when I press play</option>
+          <option value={true}>Automatically after every turn</option>
         </select>
       </div>
     </div>
+    <p class="faint" style="margin-top: 0.6rem">
+      Voice server (Kokoro):
+      {#if tts === null}checking…{:else if tts.ok}<span style="color: var(--green)">online</span>, {tts.voices} voices{:else}<span style="color: var(--red)">offline</span> ({tts.error}){/if}
+      {#if tts?.ok}<button class="ghost" style="margin-left: 0.6rem; padding: 0.2rem 0.7rem; font-size: 0.7rem" onclick={testVoice}>Test voice</button>{/if}
+    </p>
     <div class="row" style="margin-top: 1rem"><button onclick={saveGeneral}>Save</button>
       {#if notice?.where === "general"}<span class="msg {notice.kind}" style="margin: 0">{notice.text}</span>{/if}</div>
   </div>

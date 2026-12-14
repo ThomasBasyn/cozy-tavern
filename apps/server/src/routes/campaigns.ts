@@ -167,7 +167,7 @@ export async function campaignRoutes(app: FastifyInstance): Promise<void> {
       quests: qs.map((q) => ({ id: q.id, title: q.title, description: q.description, status: q.status, current: q.isCurrentObjective })),
       facts: fs.map((f) => ({ id: f.id, kind: f.kind, text: f.text })),
       journal: journal.map((j) => ({ id: j.id, kind: j.kind, session: j.sessionNo, text: j.text, at: j.createdAt })),
-      npcs: metNpcs.map((n) => ({ id: n.id, name: n.name, appearance: n.appearance, attitude: n.attitude, alive: n.alive, companion: n.isCompanion, here: n.currentLocationId === c.currentLocationId })),
+      npcs: metNpcs.map((n) => ({ id: n.id, name: n.name, appearance: n.appearance, attitude: n.attitude, alive: n.alive, companion: n.isCompanion, here: n.currentLocationId === c.currentLocationId, voice: n.voiceId })),
       places,
       houseRules: rules.map((r) => ({ id: r.id, text: r.text, active: r.active })),
       steering: steer.map((s) => ({ id: s.id, text: s.text })),

@@ -9,6 +9,7 @@
   import HeroPanel from "#lib/campaign/HeroPanel.svelte";
   import JournalPanel from "#lib/campaign/JournalPanel.svelte";
   import TablePanel from "#lib/campaign/TablePanel.svelte";
+  import { narrator } from "#lib/campaign/narrator.svelte.ts";
 
   const id = $derived(page.params.id!);
 
@@ -27,6 +28,16 @@
   let box = $state<HTMLTextAreaElement | null>(null);
 
   const busy = $derived(!!live);
+  let autoRead = $state(false);
+  $effect(() => {
+    api<{ voiceOn: boolean; voiceVolume: number }>("/api/settings").then((st) => { autoRead = st.voiceOn; narrator.volume = st.voiceVolume; }).catch(() => {});
+    return () => narrator.stop();
+  });
+  function toggleRead(turnId: string) {
+    narrator.unlock();
+    if (narrator.turnId === turnId) narrator.stop();
+    else narrator.play(id, turnId);
+  }
   const mood = $derived(MOODS[[...turns].reverse().find((t) => t.kind === "dm")?.mood ?? ""] ?? "#8a6e3a");
   const hero = $derived(c?.hero);
   const dead = $derived(!!hero?.state.dead);
@@ -62,6 +73,8 @@
 
   async function send(kind: "start" | "player" | "ooc", text = "") {
     if (busy) return;
+    narrator.unlock();
+    narrator.stop();
     error = "";
     const tmpId = `tmp-${Date.now()}`;
     if (kind !== "start") {
@@ -101,6 +114,10 @@
     if (moved && tab !== "scene" && window.innerWidth > 900) tab = "scene";
     toBottom(true);
     box?.focus();
+    if (autoRead && kind !== "ooc") {
+      const last = [...turns].reverse().find((t) => t.kind === "dm");
+      if (last) narrator.play(id, last.id);
+    }
   }
 
   function submit() {
@@ -150,7 +167,8 @@
           {:else if t.kind === "ooc"}
             <div class="ooc" class:answer={t.oocAnswer}><small>{t.oocAnswer ? "DM (out of character)" : "You (out of character)"}</small><p>{t.content}</p></div>
           {:else if t.kind === "dm"}
-            <article class="dm">
+            <article class="dm" class:reading={narrator.turnId === t.id}>
+              <button class="speak" class:on={narrator.turnId === t.id} onclick={() => toggleRead(t.id)} aria-label={narrator.turnId === t.id ? "Stop reading" : "Read aloud"} title={narrator.turnId === t.id ? "Stop" : "Read aloud"}>{narrator.turnId === t.id ? "■" : "▶"}</button>
               {#if t.rolls.length}<div class="rolls">{#each t.rolls as r (r.id)}<RollCard roll={r} />{/each}</div>{/if}
               {#each prose(t.content) as p, i (i)}<p>{@html p}</p>{/each}
               {#if t.changes.length}<div class="changes">{#each t.changes as ch, i (i)}<span>{ch}</span>{/each}</div>{/if}
@@ -170,6 +188,12 @@
         {#if c.status === "finished"}<div class="msg warn fallen">This campaign is finished. Reopen it from the Table tab to continue.</div>{/if}
       </div>
 
+      {#if narrator.turnId || narrator.error}
+        <div class="nowplaying">
+          {#if narrator.error}<span class="err-v">🔇 {narrator.error}</span><button class="ghost tiny" onclick={() => (narrator.error = "")}>✕</button>
+          {:else}<span class="eq"><i></i><i></i><i></i></span><span>{narrator.loading ? "Finding the voices…" : narrator.speaker}</span><button class="ghost tiny" onclick={() => narrator.stop()}>Stop</button>{/if}
+        </div>
+      {/if}
       {#if c.started && c.status !== "finished"}
         <form class="composer" onsubmit={(e) => { e.preventDefault(); submit(); }}>
           {#if error}<p class="msg error err">{error} <button type="button" class="ghost tiny" onclick={() => (error = "")}>✕</button></p>{/if}
@@ -216,7 +240,19 @@
 
   .log { flex: 1; overflow-y: auto; padding: 1.2rem clamp(0.9rem, 3vw, 2.2rem) 1rem; scroll-behavior: auto; overscroll-behavior: contain; }
   .older { display: block; margin: 0 auto 1rem; font-size: 0.72rem; }
-  .dm { margin: 0 0 1.3rem; max-width: 46rem; }
+  .dm { margin: 0 0 1.3rem; max-width: 46rem; position: relative; padding-right: 2rem; }
+  .dm.reading { border-left: 2px solid var(--gold-dim); padding-left: 0.8rem; margin-left: -0.9rem; }
+  .speak { position: absolute; top: 0; right: 0; width: 1.8rem; height: 1.8rem; padding: 0; justify-content: center; border-radius: 50%; background: transparent; color: var(--gold-dim); border: 1px solid var(--line); font-size: 0.65rem; opacity: 0.55; }
+  .dm:hover .speak, .speak.on { opacity: 1; }
+  @media (hover: none) { .speak { opacity: 0.9; } }
+  .speak.on { color: var(--gold); border-color: var(--gold); }
+  .nowplaying { display: flex; align-items: center; gap: 0.6rem; padding: 0.35rem 0.9rem; border-top: 1px solid var(--line); background: #1e1712; font-size: 0.9rem; color: var(--gold); }
+  .nowplaying > span:nth-child(2) { flex: 1; font-family: var(--font-display); font-size: 0.8rem; letter-spacing: 0.04em; }
+  .err-v { flex: 1; color: #f0b3a6; font-size: 0.85rem; }
+  .eq { display: inline-flex; gap: 2px; align-items: flex-end; height: 0.9rem; }
+  .eq i { width: 3px; background: var(--gold); animation: eq 0.9s infinite ease-in-out; }
+  .eq i:nth-child(2) { animation-delay: 0.2s; } .eq i:nth-child(3) { animation-delay: 0.4s; }
+  @keyframes eq { 0%, 100% { height: 25%; } 50% { height: 100%; } }
   .dm p { font-size: 1.08rem; line-height: 1.6; margin: 0 0 0.7rem; }
   .dm p:first-of-type::first-letter { font-family: var(--font-display); color: var(--gold); }
   .you { display: flex; justify-content: flex-end; margin: 0 0 1.1rem; }

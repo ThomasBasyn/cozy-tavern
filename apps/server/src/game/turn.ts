@@ -19,6 +19,7 @@ import { chat, chatStream, AiError, type ChatMessage, type ToolCall } from "../a
 import { buildSchema, type Build } from "./character.js";
 import { deriveHeroSheet, type HeroState, type InvItem } from "./hero.js";
 import { DM_TOOLS, finishSchema, foesLine, runTool, srdItemIndex, type FinishPayload, type Foe, type RollEvent, type ToolContext } from "./dm-tools.js";
+import { formatSpec, guessTraits, pickVoice, segmentNarration } from "../ai/voice.js";
 import { canonText, createLocation, findLocationByName, generateLocation, linkPlaces, locationCanon, parseJsonLoose, recordWorldEvent } from "./world.js";
 
 export type Emit = (event: string, data: unknown) => void;
@@ -62,6 +63,7 @@ HOW YOU RUN THE GAME
 - Only the player decides what the hero says, thinks and does. Don't put words in their mouth or take big actions for them.
 - Write in English, second person ("you"), present tense. Usually 60-200 words. Vivid, concrete, sensory, not purple. End at a moment where the player can act; don't list options unless they seem stuck.
 - NPCs have their own goals, act on their personality and remember what happened. Give them distinct voices in dialogue.
+- Your text is read aloud with a separate voice per character: put ALL spoken words in "double quotes", make clear who speaks (name them near the quote), never quote two speakers in one sentence, and list the speakers in finish_turn.dialogue.
 - Keep secrets secret until discovered.
 
 CANON (very important)
@@ -346,9 +348,9 @@ export async function playTurn(campaignId: string, userId: string, input: TurnIn
     });
 
     const changes = await applyFinish(play, finish, locationId, session.number, applied.dmTurnId);
-    if (changes.lines.length) {
-      await db.update(turns).set({ stateDelta: { summary: finish.summary, model: lastModel, rolls: rollEvents.map((r) => r.id), finish: finish as unknown as Record<string, unknown>, changes: changes.lines } }).where(eq(turns.id, applied.dmTurnId));
-    }
+    const known = await db.select({ id: npcs.id, name: npcs.name }).from(npcs).where(eq(npcs.campaignId, c.id));
+    const voice = segmentNarration(narration, known, finish.dialogue);
+    await db.update(turns).set({ stateDelta: { summary: finish.summary, model: lastModel, rolls: rollEvents.map((r) => r.id), finish: finish as unknown as Record<string, unknown>, changes: changes.lines, voice } }).where(eq(turns.id, applied.dmTurnId));
     const minute = c.inGameTime.minute + (finish.minutes_passed ?? 0);
     await db.update(campaigns).set({
       currentLocationId: locationId, lastPlayedAt: new Date(), scene: { foes: foes.some((f) => !f.down) ? foes : [] },
@@ -434,9 +436,11 @@ async function applyFinish(play: NonNullable<Awaited<ReturnType<typeof loadPlay>
 
   for (const n of f.new_npcs) {
     if (await findNpc(c.id, n.name)) continue;
+    const guessed = guessTraits(`${n.role ?? ""} ${n.appearance} ${n.personality}`);
+    const voice = pickVoice({ ...guessed, ...Object.fromEntries(Object.entries(n.voice ?? {}).filter(([, v]) => v)) }, `${c.id}:${n.name}`);
     await db.insert(npcs).values({
       campaignId: c.id, name: n.name.slice(0, 80), appearance: n.appearance.slice(0, 600), personality: `${n.role ? n.role + ". " : ""}${n.personality}`.slice(0, 600),
-      attitude: Math.max(-5, Math.min(5, n.attitude ?? 0)), homeLocationId: locationId, currentLocationId: locationId,
+      attitude: Math.max(-5, Math.min(5, n.attitude ?? 0)), homeLocationId: locationId, currentLocationId: locationId, voiceId: formatSpec(voice),
     });
     lines.push(`Met ${n.name}`);
   }

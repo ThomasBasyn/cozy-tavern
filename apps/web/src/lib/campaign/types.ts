@@ -31,7 +31,7 @@ export interface CampaignView {
   quests: { id: string; title: string; description: string; status: string; current: boolean }[];
   facts: { id: string; kind: string; text: string }[];
   journal: { id: string; kind: string; session: number; text: string; at: string }[];
-  npcs: { id: string; name: string; appearance: string; attitude: number; alive: boolean; companion: boolean; here: boolean }[];
+  npcs: { id: string; name: string; appearance: string; attitude: number; alive: boolean; companion: boolean; here: boolean; voice: string | null }[];
   places: { id: string; name: string; kind: string }[];
   houseRules: { id: string; text: string; active: boolean }[];
   steering: { id: string; text: string }[];

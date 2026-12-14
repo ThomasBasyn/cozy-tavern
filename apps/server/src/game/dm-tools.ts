@@ -78,8 +78,15 @@ export const DM_TOOLS: ToolDef[] = [
       target: { type: "string", enum: ["location", "exit", "npc"] }, name: { type: "string", description: "Exit label or NPC name; omit for the current location." },
       change: { type: "string" }, reason: { type: "string" } }, required: ["target", "change", "reason"], additionalProperties: false } },
     new_npcs: { type: "array", items: { type: "object", properties: {
-      name: { type: "string" }, role: { type: "string" }, appearance: { type: "string" }, personality: { type: "string" }, attitude: { type: "integer" } },
+      name: { type: "string" }, role: { type: "string" }, appearance: { type: "string" }, personality: { type: "string" }, attitude: { type: "integer" },
+      voice: { type: "object", description: "How they sound (used to give them their own voice).", properties: {
+        gender: { type: "string", enum: ["male", "female"] }, age: { type: "string", enum: ["young", "adult", "old"] },
+        accent: { type: "string", enum: ["american", "british"] }, timbre: { type: "string", enum: ["deep", "warm", "bright", "rough", "soft"] } },
+        additionalProperties: false } },
       required: ["name", "appearance", "personality"], additionalProperties: false } },
+    dialogue: { type: "array", description: "Who spoke each quoted line in your narration, in order (for character voices).", items: { type: "object", properties: {
+      speaker: { type: "string", description: "NPC name" }, first_words: { type: "string", description: "First 3-6 words of their quoted line" } },
+      required: ["speaker", "first_words"], additionalProperties: false } },
     npc_updates: { type: "array", items: { type: "object", properties: {
       name: { type: "string" }, attitude_delta: { type: "integer" }, remembers: { type: "string" },
       status: { type: "string", enum: ["here", "left", "dead", "joined_party", "left_party"] } }, required: ["name"], additionalProperties: false } },
@@ -344,7 +351,11 @@ export const finishSchema = z.object({
   mood: z.string().default("exploration"),
   summary: z.string().default(""),
   world_events: z.array(z.object({ target: z.enum(["location", "exit", "npc"]), name: z.string().optional(), change: z.string(), reason: z.string() })).default([]),
-  new_npcs: z.array(z.object({ name: z.string(), role: z.string().optional(), appearance: z.string(), personality: z.string(), attitude: z.number().int().optional() })).default([]),
+  new_npcs: z.array(z.object({
+    name: z.string(), role: z.string().optional(), appearance: z.string(), personality: z.string(), attitude: z.number().int().optional(),
+    voice: z.object({ gender: z.string().optional(), age: z.string().optional(), accent: z.string().optional(), timbre: z.string().optional() }).optional(),
+  })).default([]),
+  dialogue: z.array(z.object({ speaker: z.string(), first_words: z.string() })).default([]),
   npc_updates: z.array(z.object({ name: z.string(), attitude_delta: z.number().int().optional(), remembers: z.string().optional(), status: z.enum(["here", "left", "dead", "joined_party", "left_party"]).optional() })).default([]),
   quest_updates: z.array(z.object({ title: z.string(), status: z.enum(["active", "completed", "failed"]), note: z.string(), current_objective: z.boolean().optional() })).default([]),
   facts: z.array(z.object({ kind: z.enum(["decision", "promise", "debt", "secret", "relationship", "lore", "lead"]), text: z.string() })).default([]),

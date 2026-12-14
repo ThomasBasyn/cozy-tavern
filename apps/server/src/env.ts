@@ -12,6 +12,7 @@ const schema = z.object({
   OPENROUTER_API_KEY: z.string().optional().default(""),
   OPENROUTER_BASE_URL: z.string().url().default("https://openrouter.ai/api/v1"),
   DATA_DIR: z.string().default("./data"),
+  KOKORO_URL: z.string().url().default("http://kokoro:8880"),
 });
 
 const parsed = schema.safeParse(process.env);

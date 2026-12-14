@@ -165,6 +165,13 @@ The creator walks through 10 steps: Concept, Species, Class, Background, Abiliti
 - **Journal:** quests, threads, people met, places and the chronicle.
 - **Table:** story wishes, house rules, DM style, content rating, end session, finish or delete. Deleting needs a typed word.
 
+**Narrator and character voices.** Every DM message can be read aloud with ▶, or automatically after every turn (Settings → *Read the DM aloud*).
+- The narrator speaks with the voice of the DM personality.
+- Every NPC gets their own voice: a blend of two Kokoro voices with its own speed, picked from their gender, age and timbre.
+- Spoken lines are found from the quotes in the text plus the DM's `dialogue` list, so each character speaks with their own voice.
+- In the Journal you can hear an NPC's voice (🔊) or give them a different one (↻).
+- Audio is generated on your own server by Kokoro (CPU, free) and cached in `data/audio`, so replaying costs nothing.
+
 **DM personalities:** The Hearthkeeper, The Grim Chronicler, The Jester, The Cinematic Bard, The Rules Sage and The Patient Mentor. Every one is fair but strict and follows the same rules; only the storytelling style changes.
 
 ## AI calls and costs
@@ -200,7 +207,7 @@ All dice are rolled in code using `crypto.randomInt`. The LLM never decides a ro
 
 1. **MVP** (done): character creation, AI DM chat, rules engine, persistent locations, cost tracking (steps 1a–1e)
 2. Board + tokens, combat, memory, journal
-3. Portraits and scene images, voice (Kokoro)
+3. Portraits and scene images (voice with Kokoro was pulled forward and is done)
 4. Multiple campaigns, companions, campaign packs, achievements, music
 5. Multiplayer
 
