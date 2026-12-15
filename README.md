@@ -199,6 +199,10 @@ The DM only steps in when someone hostile to you (attitude -3 or lower) can see 
 You stop on that square and the DM tells how they react. Each person only reacts once per visit to a place.
 Turn on **🤫 Sneak** to make a Stealth roll against their passive Perception.
 
+To leave a place, walk onto an exit (the gold arrows) or onto the edge of an outdoor map.
+A card then asks where you want to go: through that exit, onward in that direction, or to a place you pick on the bigger map.
+On region and world maps, towns always sit on dry land, so a river town ends up on the bank.
+
 ## Fights on the board
 
 A fight is played on the map by the rules engine (`apps/server/src/game/combat/`), the DM only narrates.

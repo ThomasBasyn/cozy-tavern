@@ -231,9 +231,44 @@ function reachable(b: Board, from: Spot): Set<number> {
   return seen;
 }
 
+const WET = new Set(["~", "-", " "]);
+
+/**
+ * Region/world maps: towns and other places stand on dry land, never in a river or lake.
+ * A place drawn on water moves to the nearest dry square (so a river town ends up on the
+ * bank); places never share a square. Returns true when something moved.
+ */
+export function settlePlaces(b: Board): boolean {
+  if (b.scale !== "region" && b.scale !== "world") return false;
+  let moved = false;
+  const taken = new Set<number>();
+  const dry = (x: number, y: number) => inside(b, x, y) && !WET.has(b.ground[idx(b, x, y)]!) && b.ground[idx(b, x, y)] !== "m";
+  for (const p of b.places) {
+    let best: Spot | null = null;
+    if (dry(p.x, p.y) && !taken.has(idx(b, p.x, p.y))) best = { x: p.x, y: p.y };
+    for (let r = 1; !best && r < Math.max(b.w, b.h); r++) {
+      let bestD = Infinity;
+      for (let y = p.y - r; y <= p.y + r; y++) for (let x = p.x - r; x <= p.x + r; x++) {
+        if (Math.max(Math.abs(x - p.x), Math.abs(y - p.y)) !== r || !dry(x, y) || taken.has(idx(b, x, y))) continue;
+        const d = (x - p.x) ** 2 + (y - p.y) ** 2;
+        if (d < bestD) { bestD = d; best = { x, y }; }
+      }
+    }
+    if (best && (best.x !== p.x || best.y !== p.y)) { p.x = best.x; p.y = best.y; moved = true; }
+    // keep a little room around each place so markers and names don't overlap
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (inside(b, p.x + dx, p.y + dy)) taken.add(idx(b, p.x + dx, p.y + dy));
+  }
+  if (moved || WET.has(b.ground[idx(b, b.spawn.x, b.spawn.y)]!)) {
+    const first = b.places[0];
+    if (first && WET.has(b.ground[idx(b, b.spawn.x, b.spawn.y)]!)) b.spawn = { x: first.x, y: first.y };
+  }
+  return moved;
+}
+
 /** Make sure the map is playable. Changes the board in place. */
 export function repair(b: Board): void {
   const big = b.scale === "region" || b.scale === "world";
+  if (big) settlePlaces(b);
   b.spawn = nearestFree(b, b.spawn);
   for (const group of [b.npcs, b.pois]) for (const k of Object.keys(group)) group[k] = nearestFree(b, group[k]!);
   // exits sit on the edge of the map when they can

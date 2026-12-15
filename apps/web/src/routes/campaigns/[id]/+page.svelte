@@ -315,7 +315,7 @@
     </section>
 
     <section class="mapcol">
-      <BoardPanel campaignId={id} refresh={boardTick} onAction={act} onStream={streamFight} live={boardLive} streaming={busy} onCombat={(v) => (fightView = v)} />
+      <BoardPanel campaignId={id} refresh={boardTick} onAction={act} onSend={(t) => { mapMode = false; send("player", t); }} onStream={streamFight} live={boardLive} streaming={busy} onCombat={(v) => (fightView = v)} />
       {#if mapMode && live && live.text}
         <button class="maptale" onclick={() => (mapMode = false)}>
           <small>DM</small>

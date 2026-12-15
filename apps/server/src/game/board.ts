@@ -6,7 +6,7 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import {
-  fallbackLayout, hashString, idx, nearestFree, packBits, pathTo, rasterize, scaleOf, unpackBits, visibleSquares, cells,
+  fallbackLayout, hashString, idx, settlePlaces, nearestFree, packBits, pathTo, rasterize, scaleOf, unpackBits, visibleSquares, cells,
   type Board, type Layout, type Scale, type Senses, type Spot,
 } from "@cozytavern/board";
 import { db } from "../db/client.js";
@@ -156,7 +156,15 @@ async function generateBoard(locId: string): Promise<void> {
 /** The board of a location, or null while it is being drawn (generation starts in the background). */
 export async function boardFor(locId: string): Promise<{ id: string; board: Board; state: BoardState; version: number } | null> {
   const [row] = await db.select().from(boards).where(eq(boards.locationId, locId));
-  if (row) return { id: row.id, board: row.baseGrid as unknown as Board, state: row.currentGrid as unknown as BoardState, version: row.version };
+  if (row) {
+    const board = row.baseGrid as unknown as Board;
+    // older region maps could put a town in a river: move it onto the bank (once, then saved)
+    if (settlePlaces(board)) {
+      await db.update(boards).set({ baseGrid: board as unknown as Record<string, unknown>, version: row.version + 1 }).where(eq(boards.id, row.id));
+      return { id: row.id, board, state: row.currentGrid as unknown as BoardState, version: row.version + 1 };
+    }
+    return { id: row.id, board, state: row.currentGrid as unknown as BoardState, version: row.version };
+  }
   if (!inflight.has(locId)) {
     inflight.set(locId, generateBoard(locId).catch((e) => console.error(`board generation failed: ${(e as Error).message}`)).finally(() => inflight.delete(locId)));
   }
@@ -338,6 +346,7 @@ async function addChildToBoard(parentId: string, child: { id: string; name: stri
     else {
       const free = nearestFree(board, { x: Math.floor(board.w / 2) + (hashString(child.id) % 9) - 4, y: Math.floor(board.h / 2) + (hashString(child.name) % 7) - 3 });
       board.places.push({ name: child.name, kind: scaleOf(child.kind) === "town" ? "town" : "village", x: free.x, y: free.y, link: child.id });
+      settlePlaces(board);
     }
   } else {
     const named = board.objects.find((o) => o.t === "building" && o.n?.toLowerCase() === lname);

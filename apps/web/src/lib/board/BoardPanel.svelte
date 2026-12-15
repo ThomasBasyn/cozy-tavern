@@ -12,11 +12,13 @@
   import type { BoardPayload, CombatSpell, CombatView, Targeting, Token } from "./types.ts";
 
   let {
-    campaignId, refresh, onAction, onStream, live = null, onCombat, streaming = false,
+    campaignId, refresh, onAction, onSend, onStream, live = null, onCombat, streaming = false,
   }: {
     campaignId: string;
     refresh: number;
     onAction: (text: string) => void;
+    /** send an action to the DM right away (leaving the map) */
+    onSend: (text: string) => void;
     /** run a fight request whose answer streams (enemy moves + the DM's narration) */
     onStream: (url: string, body?: unknown, status?: string) => Promise<void>;
     /** live fight updates while something streams */
@@ -37,6 +39,26 @@
   let acting = $state(false);
   let confirmFight = $state<Token | null>(null);
   let sneak = $state(false);
+  /** standing on a way out: offer to leave */
+  let leaving = $state<{ exit: string | null; dir: string | null } | null>(null);
+
+  const DIRS: Record<string, string> = { n: "north", s: "south", e: "east", w: "west" };
+  /** Is this square a way off the map? An exit, or the open edge of an outdoor map. */
+  function wayOut(at: { x: number; y: number }): { exit: string | null; dir: string | null } | null {
+    if (!data) return null;
+    const b = data.board;
+    if (b.scale === "region" || b.scale === "world") return null;
+    const exit = Object.entries(b.exits).find(([, p]) => Math.abs(p.x - at.x) <= 1 && Math.abs(p.y - at.y) <= 1)?.[0] ?? null;
+    const edge = at.y === 0 ? "n" : at.y === b.h - 1 ? "s" : at.x === 0 ? "w" : at.x === b.w - 1 ? "e" : null;
+    // inside a building the walls are the edge: only real exits lead out
+    const dir = edge && b.scale !== "interior" ? DIRS[edge]! : null;
+    return exit || dir ? { exit, dir } : null;
+  }
+
+  function leave(text: string) {
+    leaving = null;
+    onSend(text);
+  }
   let spotted = $state("");
 
   const fight = $derived(data?.combat && data.combat.status === "active" && data.heroHere ? data.combat : null);
@@ -109,6 +131,8 @@
       }
       // tokens that come into view: refresh quietly
       load();
+      // walked onto a way out: offer to leave (unless someone just spotted you)
+      if (!r.spotted && !fight) leaving = wayOut(r.end ?? to);
       // someone hostile saw you: you stop there and the DM reacts
       if (r.spotted) {
         spotted = `${r.spotted.names.join(" and ")} ${r.spotted.names.length > 1 ? "spot" : "spots"} you!`;
@@ -268,6 +292,7 @@
       onQuickAttack={quickAttack}
       {sneak}
       onSneak={(v) => (sneak = v)}
+      onLeave={(at) => (leaving = wayOut(at))}
     >
       {#snippet hud()}
         {#if fight}
@@ -290,6 +315,18 @@
       <p><strong>Attack {confirmFight.name}?</strong></p>
       <p class="small">A fight starts on the map. They don't see it coming, so they're slow to react (initiative with disadvantage). People remember who drew steel first.</p>
       <div class="row"><button class="danger" onclick={() => startFight(confirmFight!)}>⚔ Attack</button><button class="ghost" onclick={() => (confirmFight = null)}>Never mind</button></div>
+    </div>
+  {/if}
+  {#if leaving && data && !fight}
+    <div class="confirm leave">
+      <p><strong>Leave {data.location.name}?</strong></p>
+      <p class="small">{leaving.exit ? `This way leads out: ${leaving.exit}.` : `The ${leaving.dir === "north" || leaving.dir === "south" ? "road" : "land"} goes on to the ${leaving.dir}.`} The DM takes you to wherever it leads.</p>
+      <div class="opts">
+        {#if leaving.exit}<button onclick={() => leave(`I go through: ${leaving!.exit}.`)}>➜ {leaving.exit}</button>{/if}
+        {#if leaving.dir && !leaving.exit}<button onclick={() => leave(`I leave ${data!.location.name} and head ${leaving!.dir}.`)}>➜ Head {leaving.dir}</button>{/if}
+        {#if data.canZoomOut}<button class="ghost" onclick={() => { leaving = null; zoomOut(); }}>🗺 Pick a place on the bigger map</button>{/if}
+        <button class="ghost" onclick={() => (leaving = null)}>Stay here</button>
+      </div>
     </div>
   {/if}
   {#if drawing || (!data && !none && !error)}
@@ -315,6 +352,9 @@
   .tiny { padding: 0.1rem 0.5rem; font-size: 0.65rem; margin-left: 0.4rem; }
   .confirm { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 9; width: min(360px, calc(100% - 24px)); background: rgba(24,17,12,0.98); border: 1px solid #c4553f; border-radius: 12px; padding: 0.8rem 0.9rem; box-shadow: 0 10px 30px #000c; }
   .confirm p { margin: 0 0 0.5rem; }
+  .confirm.leave { border-color: var(--gold-dim); top: auto; bottom: 56px; transform: translateX(-50%); }
+  .confirm .opts { display: flex; flex-direction: column; gap: 0.35rem; }
+  .confirm .opts button { width: 100%; text-align: left; }
   .confirm strong { font-family: var(--font-display); color: var(--gold); }
   .confirm .small { font-size: 0.85rem; color: var(--ink-dim); }
   .row { display: flex; gap: 0.5rem; }

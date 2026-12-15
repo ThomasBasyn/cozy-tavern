@@ -12,7 +12,7 @@
   interface Action { label: string; run: () => void; primary?: boolean }
   let {
     data, onMove, onAction, onZoomOut, onZoomIn, onHome, zooming = false,
-    targeting = null, onTarget, onStartFight, onQuickAttack, hud, sneak = false, onSneak,
+    targeting = null, onTarget, onStartFight, onQuickAttack, hud, sneak = false, onSneak, onLeave,
   }: {
     data: BoardPayload;
     onMove: (to: Spot) => Promise<string | null>;
@@ -33,6 +33,8 @@
     /** walking stealthily (outside fights) */
     sneak?: boolean;
     onSneak?: (on: boolean) => void;
+    /** the hero stands on a way out and wants to leave */
+    onLeave?: (at: Spot) => void;
   } = $props();
 
   let host = $state<HTMLDivElement | null>(null);
@@ -213,6 +215,9 @@
       ctx.drawImage(f, 0, 0, b.w * T, b.h * T);
     }
 
+    // ways out: a gold arrow on the edge pointing away, with the exit's name
+    if (!big) for (const [label, e] of Object.entries(b.exits)) drawExit(ctx, label, e, T);
+
     // tokens
     for (const t of data.tokens) drawToken(ctx, t, T);
     ctx.restore();
@@ -251,6 +256,43 @@
       return t.kind === "hero" || d <= Math.max(5, sp.rangeFt) ? "ok" : "no";
     }
     return null;
+  }
+
+  /** Which way an edge square leads off the map (null: not on the edge). */
+  function edgeDir(s: Spot): { dx: number; dy: number } | null {
+    if (s.y === 0) return { dx: 0, dy: -1 };
+    if (s.y === b.h - 1) return { dx: 0, dy: 1 };
+    if (s.x === 0) return { dx: -1, dy: 0 };
+    if (s.x === b.w - 1) return { dx: 1, dy: 0 };
+    return null;
+  }
+
+  function drawExit(ctx: CanvasRenderingContext2D, label: string, e: Spot, T: number) {
+    const cx = (e.x + 0.5) * T, cy = (e.y + 0.5) * T;
+    const d = edgeDir(e) ?? { dx: 0, dy: 1 };
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(Math.atan2(d.dy, d.dx));
+    ctx.shadowColor = "#f0d68a"; ctx.shadowBlur = 10;
+    ctx.fillStyle = "rgba(240,214,138,0.9)";
+    ctx.strokeStyle = "rgba(30,18,8,0.9)"; ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(T * 0.42, 0); ctx.lineTo(-T * 0.1, -T * 0.34); ctx.lineTo(-T * 0.1, -T * 0.14); ctx.lineTo(-T * 0.4, -T * 0.14);
+    ctx.lineTo(-T * 0.4, T * 0.14); ctx.lineTo(-T * 0.1, T * 0.14); ctx.lineTo(-T * 0.1, T * 0.34); ctx.closePath();
+    ctx.fill(); ctx.shadowBlur = 0; ctx.stroke();
+    ctx.restore();
+    // the name, pulled inward so it stays on the map
+    const fs = Math.max(9, Math.min(13, T * 0.42));
+    ctx.font = `600 ${fs}px 'EB Garamond', serif`;
+    const text = label.length > 28 ? `${label.slice(0, 27)}…` : label;
+    const w = ctx.measureText(text).width + 10;
+    let lx = cx - d.dx * T * 1.1, ly = cy - d.dy * T * 1.1;
+    lx = Math.max(w / 2 + 2, Math.min(b.w * T - w / 2 - 2, lx));
+    ly = Math.max(fs, Math.min(b.h * T - fs, ly));
+    ctx.fillStyle = "rgba(20,12,6,0.82)";
+    ctx.beginPath(); ctx.roundRect(lx - w / 2, ly - fs * 0.75, w, fs * 1.5, fs * 0.6); ctx.fill();
+    ctx.fillStyle = "#f0d68a"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText(text, lx, ly + 0.5);
   }
 
   function drawToken(ctx: CanvasRenderingContext2D, t: Token, T: number) {
@@ -406,11 +448,14 @@
       }
     } else if (token?.kind === "hero") {
       title = token.name; sub = data.heroHere ? (free ? "Tap anywhere to walk there" : `${budget} ft of movement left this turn`) : "You are here";
+      const nearExit = Object.values(b.exits).some((e) => Math.abs(e.x - s.x) <= 1 && Math.abs(e.y - s.y) <= 1);
+      if (data.heroHere && !fight && onLeave && (nearExit || (edgeDir(s) && b.scale !== "interior"))) actions.push({ label: `Leave ${data.location.name}…`, run: () => { selected = null; onLeave(s); }, primary: true });
       if (token.conditions?.length) sub += ` · ${token.conditions.join(", ")}`;
     }
     if (exit) {
       title ||= exit[0]; sub ||= "Way out";
-      if (data.heroHere) actions.push({ label: `Go through: ${exit[0]}`, run: () => onAction(`I go through: ${exit[0]}.`), primary: true });
+      if (data.heroHere && hero && !fight && onLeave && Math.abs(hero.x - s.x) <= 1 && Math.abs(hero.y - s.y) <= 1) actions.push({ label: `Go through: ${exit[0]}`, run: () => { selected = null; onLeave(hero); }, primary: true });
+      else if (data.heroHere) actions.push({ label: `Go through: ${exit[0]}`, run: () => onAction(`I go through: ${exit[0]}.`), primary: true });
     }
     if (place) {
       title ||= place.name; sub ||= place.kind;
