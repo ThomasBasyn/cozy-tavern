@@ -39,6 +39,22 @@
   let acting = $state(false);
   let confirmFight = $state<Token | null>(null);
   let sneak = $state(false);
+  let motion = $state<{ paths: Record<string, Spot[]>; at: number } | null>(null);
+
+  // time passes on the map: every few seconds the people here go about their business
+  $effect(() => {
+    const t = setInterval(async () => {
+      if (!data || fight || streaming || moving || document.hidden || data.board.scale === "region" || data.board.scale === "world" || !data.heroHere) return;
+      try {
+        const r = await api<{ paths: Record<string, Spot[]> }>(`/api/campaigns/${campaignId}/board/tick`, { method: "POST", json: {} });
+        const ids = Object.keys(r.paths);
+        if (!ids.length || !data) return;
+        motion = { paths: r.paths, at: Date.now() };
+        data = { ...data, tokens: data.tokens.map((t) => { const p = r.paths[t.id]; const end = p?.[p.length - 1]; return end ? { ...t, x: end.x, y: end.y } : t; }) };
+      } catch { /* the next tick tries again */ }
+    }, 7000);
+    return () => clearInterval(t);
+  });
   /** standing on a way out: offer to leave */
   let leaving = $state<{ exit: string | null; dir: string | null } | null>(null);
 
@@ -113,14 +129,17 @@
     onCombat?.(r.combat);
   }
 
+  let moving = false;
   async function move(to: { x: number; y: number }) {
+    moving = true;
     try {
-      const r = await api<{ path: { x: number; y: number }[]; end?: { x: number; y: number }; usedFt: number; speedFt: number; explored: string; combat?: CombatView; ended?: boolean; spotted?: { names: string[] } | null }>(`/api/campaigns/${campaignId}/board/move`, { method: "POST", json: { ...to, sneak } });
+      const r = await api<{ path: { x: number; y: number }[]; end?: { x: number; y: number }; usedFt: number; speedFt: number; explored: string; combat?: CombatView; ended?: boolean; spotted?: { names: string[] } | null; paths?: Record<string, Spot[]> }>(`/api/campaigns/${campaignId}/board/move`, { method: "POST", json: { ...to, sneak } });
       if (r.combat) {
         await load();
         if (r.ended) endTurn();
         return null;
       }
+      if (r.paths) motion = { paths: r.paths, at: Date.now() };
       if (data) {
         const hero = data.tokens.find((t) => t.kind === "hero");
         const end = r.end ?? to;
@@ -140,7 +159,7 @@
         onStream(`/api/campaigns/${campaignId}/turn`, { kind: "event" }, "Someone has seen you…").then(load);
       }
       return null;
-    } catch (e) { return (e as Error).message; }
+    } catch (e) { return (e as Error).message; } finally { moving = false; }
   }
 
   async function zoomOut() {
@@ -293,6 +312,7 @@
       {sneak}
       onSneak={(v) => (sneak = v)}
       onLeave={(at) => (leaving = wayOut(at))}
+      {motion}
     >
       {#snippet hud()}
         {#if fight}

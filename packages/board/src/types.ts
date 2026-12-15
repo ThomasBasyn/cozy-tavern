@@ -71,6 +71,23 @@ export interface Obj {
   c?: string;
   /** a location this object leads to (zoom in / enter) */
   link?: string | null;
+  /** buildings: what it is used for (tavern, smithy, temple, shop...); public ones get a label */
+  k?: string;
+}
+
+/** What a building is for, from its kind or name ("" for an ordinary house). */
+export function buildingUse(o: { k?: string; n?: string }): string {
+  if (o.k === "house") return "house";
+  const s = `${o.k ?? ""} ${o.n ?? ""}`.toLowerCase();
+  const pick: [RegExp, string][] = [
+    [/tavern|alehouse|taproom|pub\b/, "tavern"], [/\binn\b|lodg|hostel|rest\b/, "inn"], [/smith|forge|anvil|farrier/, "smithy"],
+    [/temple|church|chapel|shrine|abbey|sanctum/, "temple"], [/market|bazaar|stalls/, "market"], [/stable|livery/, "stable"],
+    [/guard|watch|barrack|garrison|jail|gaol/, "guard"], [/guild|hall|council|mayor|reeve|moot/, "hall"], [/mill/, "mill"],
+    [/warehouse|store ?house|granary|barn/, "warehouse"], [/healer|apothec|herbal|physick/, "healer"], [/library|archive|scriptor/, "library"],
+    [/dock|harbou?r|ferry|wharf/, "dock"], [/shop|store|merchant|trader|goods|outfitter|bakery|baker|butcher|tailor|cobbler|chandler|bowyer|fletcher|jewel/, "shop"],
+  ];
+  for (const [re, use] of pick) if (re.test(s)) return use;
+  return o.n ? "place" : "";
 }
 
 export interface Spot { x: number; y: number }

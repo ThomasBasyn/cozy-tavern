@@ -5,14 +5,14 @@
    * Zooming out/in between map levels (room → town → region → world) is done by the buttons.
    */
   import { onMount, untrack, type Snippet } from "svelte";
-  import { areaSquares, idx, pathTo, reach, unpackBits, visibleSquares, cells, type Spot } from "@cozytavern/board";
+  import { areaSquares, buildingUse, idx, pathTo, reach, unpackBits, visibleSquares, cells, type Spot } from "@cozytavern/board";
   import { paint, type Painted } from "./render.ts";
   import { COND_ICON, SCALE_LABEL, type BoardPayload, type Targeting, type Token } from "./types.ts";
 
   interface Action { label: string; run: () => void; primary?: boolean }
   let {
     data, onMove, onAction, onZoomOut, onZoomIn, onHome, zooming = false,
-    targeting = null, onTarget, onStartFight, onQuickAttack, hud, sneak = false, onSneak, onLeave,
+    targeting = null, onTarget, onStartFight, onQuickAttack, hud, sneak = false, onSneak, onLeave, motion = null,
   }: {
     data: BoardPayload;
     onMove: (to: Spot) => Promise<string | null>;
@@ -35,7 +35,48 @@
     onSneak?: (on: boolean) => void;
     /** the hero stands on a way out and wants to leave */
     onLeave?: (at: Spot) => void;
+    /** walks to show: token id -> the squares they went through (start included) */
+    motion?: { paths: Record<string, Spot[]>; at: number } | null;
   } = $props();
+
+  /* ---- people walking: tokens glide along their path instead of jumping ---- */
+  const SQ_PER_SEC = 8;
+  const anims = new Map<string, { path: Spot[]; start: number; dur: number }>();
+  const lastPos = new Map<string, Spot>();
+  let lastMotion = 0;
+  function animate(id: string, path: Spot[]) {
+    if (path.length < 2) return;
+    const len = path.slice(1).reduce((n, s, i) => n + Math.max(Math.abs(s.x - path[i]!.x), Math.abs(s.y - path[i]!.y)), 0);
+    anims.set(id, { path, start: performance.now(), dur: Math.min(3000, Math.max(250, (len / SQ_PER_SEC) * 1000)) });
+  }
+  /** Where a token is drawn right now (part way along its walk). */
+  function shownAt(t: Token): Spot {
+    const a = anims.get(t.id);
+    if (!a) return t;
+    const k = Math.min(1, (performance.now() - a.start) / a.dur);
+    if (k >= 1) { anims.delete(t.id); return t; }
+    const f = k * (a.path.length - 1);
+    const i = Math.floor(f), r = f - i;
+    const p = a.path[i]!, q = a.path[Math.min(a.path.length - 1, i + 1)]!;
+    return { x: p.x + (q.x - p.x) * r, y: p.y + (q.y - p.y) * r };
+  }
+  $effect(() => {
+    const toks = data.tokens;
+    const m = motion;
+    untrack(() => {
+      if (m && m.at !== lastMotion) {
+        lastMotion = m.at;
+        for (const [id, path] of Object.entries(m.paths)) { animate(id, path); const end = path[path.length - 1]; if (end) lastPos.set(id, end); }
+      }
+      for (const t of toks) {
+        const was = lastPos.get(t.id);
+        // moved by the story (the DM walked them somewhere): a short straight glide
+        if (was && (was.x !== t.x || was.y !== t.y) && !anims.has(t.id) && Math.max(Math.abs(was.x - t.x), Math.abs(was.y - t.y)) <= 10) animate(t.id, [was, { x: t.x, y: t.y }]);
+        lastPos.set(t.id, { x: t.x, y: t.y });
+      }
+      schedule();
+    });
+  });
 
   let host = $state<HTMLDivElement | null>(null);
   let cv = $state<HTMLCanvasElement | null>(null);
@@ -230,8 +271,12 @@
     if (!big) for (const [label, e] of Object.entries(b.exits)) drawExit(ctx, label, e, T);
 
     // tokens
-    for (const t of shownTokens) drawToken(ctx, t, T);
+    for (const t of shownTokens) { const at = shownAt(t); drawToken(ctx, at === t ? t : { ...t, x: at.x, y: at.y }, T); }
     ctx.restore();
+
+    // names of public buildings (tavern, smithy, temple...), readable at any zoom
+    if (!big) drawBuildingNames(ctx, T);
+    if (anims.size) schedule();
 
     // coordinates along the edges (like a real battle map)
     if (!big) rulers(ctx, T);
@@ -267,6 +312,51 @@
       return t.kind === "hero" || d <= Math.max(5, sp.rangeFt) ? "ok" : "no";
     }
     return null;
+  }
+
+  const USE_ICON: Record<string, string> = {
+    tavern: "🍺", inn: "🛏", smithy: "⚒", temple: "⛪", market: "⚖", stable: "🐎", guard: "🛡", hall: "🏛", mill: "🌾",
+    warehouse: "📦", healer: "⚕", library: "📜", dock: "⚓", shop: "🪙", place: "✦",
+  };
+  function drawBuildingNames(ctx: CanvasRenderingContext2D, T: number) {
+    const step = T * view.s;
+    if (step < 7) return;
+    const fs = Math.max(10, Math.min(14, step * 0.55));
+    ctx.font = `600 ${fs}px 'EB Garamond', serif`;
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    for (const o of b.objects) {
+      if (o.t !== "building" || !o.n) continue;
+      const use = o.k ?? buildingUse(o);
+      if (use === "house") continue;
+      const text = `${USE_ICON[use] ?? "✦"} ${o.n}`;
+      const left = view.x + o.x * step, right = view.x + (o.x + (o.w ?? 1)) * step;
+      const sy = Math.max(fs + 16, view.y + o.y * step - fs * 0.2);
+      if (right < 24 || left > size.w || sy > size.h + 20) continue;
+      const w = ctx.measureText(text).width + 12;
+      // keep the name on screen while any part of the building is
+      const mid = (Math.max(left, 24) + Math.min(right, size.w)) / 2;
+      const sx = Math.max(24 + w / 2, Math.min(size.w - w / 2, mid));
+      ctx.fillStyle = "rgba(20,12,6,0.86)";
+      ctx.strokeStyle = "rgba(240,214,138,0.55)"; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.roundRect(sx - w / 2, sy - fs * 0.8, w, fs * 1.6, fs * 0.8); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#f4e8cc"; ctx.fillText(text, sx, sy + 0.5);
+    }
+  }
+
+  /** The free square in front of a building's door (where you stand to go in). */
+  function doorSquare(o: (typeof b.objects)[number]): Spot | null {
+    const c = cells(b);
+    const door = b.objects.find((d) => d.t === "door" && d.x >= o.x - 1 && d.x <= o.x + (o.w ?? 1) && d.y >= o.y - 1 && d.y <= o.y + (o.h ?? 1));
+    const at = door ? { x: door.x, y: door.y } : { x: o.x + Math.floor((o.w ?? 1) / 2), y: o.y + (o.h ?? 1) };
+    if (!c[idx(b, at.x, at.y)]?.block) return at;
+    let best: Spot | null = null, bd = Infinity;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const x = at.x + dx, y = at.y + dy;
+      if (x < 0 || y < 0 || x >= b.w || y >= b.h || c[idx(b, x, y)]!.block) continue;
+      const d = hero ? (x - hero.x) ** 2 + (y - hero.y) ** 2 : 0;
+      if (d < bd) { bd = d; best = { x, y }; }
+    }
+    return best;
   }
 
   /** Which way an edge square leads off the map (null: not on the edge). */
@@ -475,9 +565,20 @@
       else actions.push({ label: `Travel to ${place.name}`, run: () => onAction(`I set out for ${place.name}.`) });
     } else if (obj) {
       const name = obj.n ?? linkName(obj.link);
-      title ||= name ?? "A building"; sub ||= link ? "" : "You haven't been inside";
+      const use = obj.t === "building" ? (obj.k ?? buildingUse(obj)) : "";
+      title ||= name ?? "A building"; sub ||= `${use && use !== "place" ? `${use[0]!.toUpperCase()}${use.slice(1)}` : ""}${use && use !== "place" && !link ? " · " : ""}${link ? "" : "You haven't been inside"}`;
       if (link) actions.push({ label: "Look inside", run: () => onZoomIn(link), primary: !actions.length });
-      if (data.heroHere) actions.push({ label: name ? `Go to ${name}` : "Go to this building", run: () => onAction(name ? `I head to ${name}.` : "I head to that building and look around.") });
+      if (data.heroHere && obj.t === "building" && !fight) {
+        // walk up to its door on the map, then say what you do there
+        const b0 = obj;
+        actions.push({ label: name ? `Go to ${name}` : "Go to this building", primary: !link, run: async () => {
+          selected = null;
+          const d = doorSquare(b0);
+          const err = d ? await onMove(d) : null;
+          if (err) { message = err; return; }
+          onAction(name ? `I go into ${name}.` : "I knock on the door in front of me.");
+        } });
+      }
     }
     if (poi && !title) { title = poi[0]; actions.push({ label: `Look at the ${poi[0].toLowerCase()}`, run: () => onAction(`I take a closer look at the ${poi[0].toLowerCase()}.`) }); }
 

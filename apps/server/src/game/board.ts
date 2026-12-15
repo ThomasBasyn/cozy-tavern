@@ -6,7 +6,7 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import {
-  fallbackLayout, hashString, idx, settlePlaces, nearestFree, packBits, pathTo, rasterize, scaleOf, unpackBits, visibleSquares, cells,
+  buildingUse, clearLine, fallbackLayout, hashString, idx, settlePlaces, TERRAIN, nearestFree, packBits, pathTo, rasterize, scaleOf, unpackBits, visibleSquares, cells,
   type Board, type Layout, type Scale, type Senses, type Spot,
 } from "@cozytavern/board";
 import { db } from "../db/client.js";
@@ -22,6 +22,10 @@ export interface BoardState {
   tokens: Record<string, Spot>;
   /** squares the hero has ever seen (base64 bitmap) */
   explored: string;
+  /** where each person likes to be (they wander around it) */
+  anchors?: Record<string, Spot>;
+  /** people were spread out from the old "everyone in a row next to the hero" placement */
+  spread?: boolean;
 }
 
 const UP: Record<Scale, Scale[]> = {
@@ -59,7 +63,7 @@ Scale: ${scale}, 1 square = ${scale === "town" ? "10 ft (a whole village or town
 { "scale": "${scale}", "w", "h", "base": "grass"|"forest"|"sand"|"snow"|..., "light": "bright"|"dim"|"dark",
   "areas": [{ "terrain", "rect" | "ellipse" | "poly": [[x,y],...] }]  (squares, plazas, ponds, fields, forest patches),
   "paths": [{ "terrain": "cobble"|"path"|"dirt"|"deep_water"|"shallow_water", "width": 1-5, "points": [[x,y],...] }]  (roads and rivers, crossing the map edge where they lead away; a road over water becomes a bridge),
-  "buildings": [{ "rect": [x,y,w,h], "roof": "thatch"|"red"|"slate"|"wood", "name"?, "door": [x,y] (on the building's edge) }]  (${scale === "town" ? "15-35 buildings, larger ones for important places" : "0-8"}),
+  "buildings": [{ "rect": [x,y,w,h], "roof": "thatch"|"red"|"slate"|"wood", "name"?, "kind": "house"|"tavern"|"inn"|"smithy"|"temple"|"shop"|"market"|"stable"|"hall"|"guard"|"mill"|"warehouse"|"healer"|"dock", "door": [x,y] (on the building's edge) }]  (${scale === "town" ? "15-35 buildings, larger ones for important places" : "0-8"}; EVERY public building (tavern, inn, smithy, temple, shops, stable, hall, guardhouse, mill...) gets its kind and a proper name, e.g. "The Rusty Anvil"; plain homes are "house" without a name),
   "objects": [{ "t", "x", "y", "w"?, "h"?, "n"? }]  (${scale === "town" ? "15-40" : "25-60"} props: carts, barrels, crates, stalls, wells, fences, docks, boats, lamps, signs…),
   "scatter": [{ "t": "tree"|"pine"|"bush"|"rock"|"flowers"|"tuft"|"reeds", "area": [x,y,w,h], "density": 0.02-0.5 }],
   "spawn": [x,y], "npcs": { "Name": [x,y] }, "pois": { "Name": [x,y] }, "exits": { "Exit label": [x,y] } (on the map edge where the road/path leaves, or at a building door) }
@@ -94,6 +98,7 @@ async function aiLayout(campaignId: string, scale: Scale, brief: string): Promis
 /* ------------------------------------------------------- board storage */
 
 const inflight = new Map<string, Promise<void>>();
+const labelRun = new Set<string>();
 
 async function locationInfo(locId: string) {
   const [loc] = await db.select().from(locations).where(eq(locations.id, locId));
@@ -183,6 +188,11 @@ export async function boardFor(locId: string): Promise<{ id: string; board: Boar
       await db.update(boards).set({ baseGrid: board as unknown as Record<string, unknown>, version: row.version + 1 }).where(eq(boards.id, row.id));
       return { id: row.id, board, state: row.currentGrid as unknown as BoardState, version: row.version + 1 };
     }
+    // older town maps: name the public buildings (in the background, once)
+    if ((board as Board & { labeled?: number | boolean }).labeled !== LABEL_V && (board.scale === "town" || board.scale === "site") && !labelRun.has(locId)) {
+      labelRun.add(locId);
+      void ensureLabels(locId, row.id, board, row.version).finally(() => labelRun.delete(locId));
+    }
     return { id: row.id, board, state: row.currentGrid as unknown as BoardState, version: row.version };
   }
   if (!inflight.has(locId)) {
@@ -238,6 +248,11 @@ export async function syncTokens(campaignId: string, locId: string, opts: { arri
     occupied.add(idx(board, s.x, s.y));
   };
 
+  const all = await db.select({ id: npcs.id, personality: npcs.personality, appearance: npcs.appearance }).from(npcs).where(eq(npcs.campaignId, campaignId));
+  const about = new Map(all.map((n) => [n.id, `${n.personality} ${n.appearance}`]));
+  // older states put everyone new in a row next to the hero: spread those out once
+  const clumped = !state.spread && isClumped(state, present.map((n) => n.id));
+
   // hero first
   let heroAt = state.tokens.hero;
   if (opts.arrivedVia) {
@@ -246,16 +261,88 @@ export async function syncTokens(campaignId: string, locId: string, opts: { arri
   }
   place("hero", heroAt ?? board.spawn);
   const hero = tokens.hero!;
-  for (const n of present) place(n.id, state.tokens[n.id] ?? board.npcs[n.name] ?? { x: hero.x + 2, y: hero.y - 1 });
+  for (const n of present) {
+    const saved = clumped ? undefined : state.tokens[n.id];
+    if (saved) { place(n.id, saved); continue; }
+    if (board.npcs[n.name]) { place(n.id, board.npcs[n.name]!); continue; }
+    // where the DM said they are ("at": a building, a door, "with the hero"), else what their description mentions
+    const hint = placeHints.get(n.id);
+    placeHints.delete(n.id);
+    const near = hint && /\b(hero|you|player|me)\b/i.test(hint) ? besideOf(board, hero, hero, occupied) : null;
+    const s = near ?? (hint ? spotForNewcomer(board, hint, hero, occupied, true) : null) ?? spotForNewcomer(board, about.get(n.id) ?? "", hero, occupied);
+    tokens[n.id] = s;
+    occupied.add(idx(board, s.x, s.y));
+  }
   for (const n of companions) place(n.id, state.tokens[n.id] ?? { x: hero.x - 1, y: hero.y + 1 });
   const foes = (opts.foes ?? []).filter((f) => !f.down);
   foes.forEach((f, i) => {
     const a = (i / Math.max(1, foes.length)) * Math.PI * 2;
     place(f.id, state.tokens[f.id] ?? { x: Math.round(hero.x + Math.cos(a) * 5), y: Math.round(hero.y + Math.sin(a) * 5) });
   });
-  const next: BoardState = { ...state, tokens };
+  const next: BoardState = { ...state, tokens, spread: true, ...(clumped ? { anchors: {} } : {}) };
   await saveState(b.id, next);
   return { ...b, state: next };
+}
+
+/** Older maps put everyone new in a row right next to the hero. */
+function isClumped(state: BoardState, ids: string[]): boolean {
+  const h = state.tokens.hero;
+  if (!h) return false;
+  return ids.filter((id) => { const t = state.tokens[id]; return t && Math.abs(t.x - h.x) <= 6 && Math.abs(t.y - h.y) <= 2; }).length >= 3;
+}
+
+/**
+ * Where someone new on the map stands: by the building, place or thing their description
+ * mentions ("guarding the guildhall doors" -> at the guildhall door), otherwise somewhere
+ * sensible a few squares from the hero, not in a row.
+ */
+/** Where the DM said new people are (npc id -> "at" text), used once when they first appear on the map. */
+export const placeHints = new Map<string, string>();
+
+function spotForNewcomer(board: Board, about: string, hero: Spot, occupied: Set<number>, strict: true): Spot | null;
+function spotForNewcomer(board: Board, about: string, hero: Spot, occupied: Set<number>, strict?: false): Spot;
+function spotForNewcomer(board: Board, about: string, hero: Spot, occupied: Set<number>, strict = false): Spot | null {
+  const text = about.toLowerCase();
+  const tw = new Set(words(text));
+  let best: { spot: Spot; score: number } | null = null;
+  const consider = (name: string, spot: Spot, bonus = 0) => {
+    const score = words(name).filter((w) => tw.has(w) || [...tw].some((x) => w.length > 4 && x.length > 4 && (x.startsWith(w) || w.startsWith(x)))).length + bonus;
+    if (score > 0 && (!best || score > best.score)) best = { spot, score };
+  };
+  for (const o of board.objects) {
+    if (o.n) consider(o.n, doorOf(board, o));
+    if (o.t === "building") { const use = o.k ?? buildingUse(o); if (use && use !== "place" && use !== "house" && text.includes(use)) consider(use, doorOf(board, o), 0.5); }
+  }
+  for (const [k, v] of Object.entries(board.pois)) consider(k, v);
+  for (const [k, v] of Object.entries(board.exits)) consider(k, v);
+  const c = cells(board);
+  if (best) {
+    const b = best as { spot: Spot; score: number };
+    const i = idx(board, b.spot.x, b.spot.y);
+    if (!c[i]!.block && !occupied.has(i)) return b.spot;
+    return besideOf(board, b.spot, hero, occupied) ?? nearestFree(board, b.spot, occupied);
+  }
+  if (strict) {
+    const f = findOnMap(board, about);
+    if (!f) return null;
+    const i = idx(board, f.spot.x, f.spot.y);
+    return !c[i]!.block && !occupied.has(i) ? f.spot : besideOf(board, f.spot, hero, occupied) ?? nearestFree(board, f.spot, occupied);
+  }
+  // somewhere 3-6 squares away, in sight of the hero, not next to anyone
+  for (let tries = 0; tries < 40; tries++) {
+    const a = Math.random() * Math.PI * 2, r = 3 + Math.random() * 3;
+    const s = { x: Math.round(hero.x + Math.cos(a) * r), y: Math.round(hero.y + Math.sin(a) * r) };
+    if (s.x < 0 || s.y < 0 || s.x >= board.w || s.y >= board.h) continue;
+    const i = idx(board, s.x, s.y);
+    if (c[i]!.block || occupied.has(i)) continue;
+    let crowded = false;
+    for (let dy = -1; dy <= 1 && !crowded; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const x = s.x + dx, y = s.y + dy;
+      if (x >= 0 && y >= 0 && x < board.w && y < board.h && occupied.has(idx(board, x, y))) { crowded = true; break; }
+    }
+    if (!crowded && clearLine(board, hero, s, c)) return s;
+  }
+  return nearestFree(board, { x: hero.x + 3, y: hero.y - 2 }, occupied);
 }
 
 /** Mark what the hero sees now as explored. */
@@ -295,7 +382,7 @@ export async function moveHero(campaignId: string, locId: string, to: Spot, budg
   for (const s of path) state = exploreFrom(board, state, s, senses).state;
   await saveState(b.id, state);
   void campaignId;
-  return { path, costFt: route.costFt, end, state } as const;
+  return { path, from, costFt: route.costFt, end, state } as const;
 }
 
 /* -------------------------------------------------------------- zoom out */
@@ -427,17 +514,12 @@ export async function moveHeroToward(campaignId: string, locId: string, target: 
   let goal: Spot | null = null;
   const person = people.find((p) => p.name.toLowerCase() === t || p.name.toLowerCase().split(" ")[0] === t.split(" ")[0]);
   if (person && b.state.tokens[person.id]) goal = b.state.tokens[person.id]!;
-  goal ??= Object.entries(board.exits).find(([k]) => k.toLowerCase().includes(t) || t.includes(k.toLowerCase()))?.[1] ?? null;
-  goal ??= Object.entries(board.pois).find(([k]) => k.toLowerCase().includes(t) || t.includes(k.toLowerCase()))?.[1] ?? null;
-  if (!goal) {
-    const o = board.objects.find((x) => (x.n && x.n.toLowerCase().includes(t)) || t.includes(x.t.replace("_", " ")));
-    if (o) goal = { x: o.x, y: o.y };
-  }
+  goal ??= findOnMap(board, t)?.spot ?? null;
   if (!goal) return { ok: false, message: `There is no "${target}" on the map; narrate it without moving the token.` };
   const from = b.state.tokens.hero ?? board.spawn;
   const occupied = new Set(Object.entries(b.state.tokens).filter(([k]) => k !== "hero").map(([, s]) => idx(board, s.x, s.y)));
   // the goal itself may be blocked (a bar, a person): stand next to it
-  const stand = cells(board)[idx(board, goal.x, goal.y)]!.block || occupied.has(idx(board, goal.x, goal.y)) ? nearestFree(board, goal, occupied) : goal;
+  const stand = cells(board)[idx(board, goal.x, goal.y)]!.block || occupied.has(idx(board, goal.x, goal.y)) ? besideOf(board, goal, from, occupied) ?? nearestFree(board, goal, occupied) : goal;
   const route = pathTo(board, from, stand, budgetFt, occupied);
   if (!route) return { ok: false, message: budgetFt < 1000 ? "Too far to reach with the movement left this turn." : "The hero can't get there from here (blocked)." };
   let state: BoardState = { ...b.state, tokens: { ...b.state.tokens, hero: stand } };
@@ -445,4 +527,319 @@ export async function moveHeroToward(campaignId: string, locId: string, target: 
   await saveState(b.id, state);
   void campaignId;
   return { ok: true, message: `Hero moved ${route.costFt} ft to (${stand.x},${stand.y}), next to ${target}.` };
+}
+
+/* ------------------------------------------------- finding things */
+
+const STOP = new Set(["the", "a", "an", "of", "to", "that", "this", "building", "house", "place", "old", "into", "in", "at"]);
+const words = (x: string) => x.toLowerCase().replace(/['’]s\b/g, "").split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !STOP.has(w));
+
+/** The square outside a building's door (or next to the building). */
+export function doorOf(board: Board, o: Board["objects"][number]): Spot {
+  if (o.t !== "building") return { x: o.x, y: o.y };
+  const d = board.objects.find((x) => x.t === "door" && x.x >= o.x - 1 && x.x <= o.x + (o.w ?? 1) && x.y >= o.y - 1 && x.y <= o.y + (o.h ?? 1));
+  return d ? { x: d.x, y: d.y } : { x: o.x + Math.floor((o.w ?? 1) / 2), y: o.y + (o.h ?? 1) };
+}
+
+/** What on the map a few words point at: an exit, point of interest, building (by name or use) or thing. */
+export function findOnMap(board: Board, target: string): { spot: Spot; name: string } | null {
+  const t = target.trim().toLowerCase().replace(/^(the|a|an)\s+/, "");
+  if (!t) return null;
+  const hit = (name: string) => name.toLowerCase().includes(t) || t.includes(name.toLowerCase());
+  for (const [k, v] of Object.entries(board.exits)) if (hit(k)) return { spot: v, name: k };
+  for (const [k, v] of Object.entries(board.pois)) if (hit(k)) return { spot: v, name: k };
+  const named = board.objects.filter((o) => o.n);
+  const exact = named.find((o) => hit(o.n!));
+  if (exact) return { spot: doorOf(board, exact), name: exact.n! };
+  // word overlap ("guildhall" -> "The Ferrymen's Guildhall")
+  const tw = words(t);
+  let best: { o: Board["objects"][number]; score: number } | null = null;
+  for (const o of named) {
+    const ow = words(o.n!);
+    const score = tw.filter((w) => ow.some((x) => x === w || (w.length > 4 && (x.startsWith(w) || w.startsWith(x))))).length;
+    if (score && (!best || score > best.score)) best = { o, score };
+  }
+  if (best) return { spot: doorOf(board, best.o), name: best.o.n! };
+  // by use ("the smithy", "a tavern", "the church")
+  const use = buildingUse({ n: t });
+  if (use && use !== "place") {
+    const o = board.objects.find((x) => x.t === "building" && (x.k ?? buildingUse(x)) === use);
+    if (o) return { spot: doorOf(board, o), name: o.n ?? use };
+  }
+  const thing = board.objects.find((x) => x.t !== "building" && x.t !== "door" && t.includes(x.t.replace("_", " ")));
+  return thing ? { spot: { x: thing.x, y: thing.y }, name: thing.t.replace("_", " ") } : null;
+}
+
+/* ------------------------------------------------- names on buildings */
+
+const LABEL_PROMPT = `You name the buildings on the map of a place in a D&D game. You get the place's canon and its buildings (number, position and size in squares, where the door is; x grows east, y grows south).
+Return ONE JSON object: { "labels": [ { "i": the building's number, "name": "its name", "kind": "tavern"|"inn"|"smithy"|"temple"|"shop"|"market"|"stable"|"hall"|"guard"|"mill"|"warehouse"|"healer"|"dock"|"library"|"house" } ] }
+- Give EVERY building an entry, so each one can be told apart.
+- Public buildings first: every place the canon mentions (guildhall, tavern, chapel...) with its EXACT name from the canon, then what such a place plausibly has (smithy, shops, stable, guardhouse...). Big buildings and those on the main street or square are the likely public ones. Proper names, e.g. "The Rusty Anvil".
+- Homes are "kind": "house" with a short name saying whose they are, e.g. "Netmaker's Cottage", "Widow Pell's House".
+JSON only.`;
+
+/** Bumped when labelling improves, so older maps get labelled again. */
+const LABEL_V = 2;
+
+const labelling = new Map<string, number>();
+
+/** Give the public buildings of a town or site map names and a use, once (older maps had none). */
+async function ensureLabels(locId: string, rowId: string, board: Board, version: number) {
+  const b = board as Board & { labeled?: number | boolean };
+  if (b.labeled === LABEL_V || (b.scale !== "town" && b.scale !== "site")) return;
+  const buildings = b.objects.map((o, i) => ({ o, i })).filter(({ o }) => o.t === "building");
+  if (!buildings.length) { b.labeled = LABEL_V; return; }
+  // every building already has a name: just remember their use
+  if (buildings.every(({ o }) => o.n)) {
+    for (const { o } of buildings) if (o.n && !o.k) { const u = buildingUse(o); if (u && u !== "place") o.k = u; }
+    b.labeled = LABEL_V;
+    await db.update(boards).set({ baseGrid: b as unknown as Record<string, unknown>, version: version + 1 }).where(eq(boards.id, rowId));
+    return;
+  }
+  const last = labelling.get(locId);
+  if (last && Date.now() - last < 10 * 60_000) return;
+  labelling.set(locId, Date.now());
+  const [loc] = await db.select().from(locations).where(eq(locations.id, locId));
+  if (!loc) return;
+  const spec = loc.baseData as unknown as Partial<LocationSpec>;
+  const doors = b.objects.filter((o) => o.t === "door");
+  const list = buildings.map(({ o, i }) => {
+    const door = doors.find((d) => d.x >= o.x - 1 && d.x <= o.x + (o.w ?? 1) && d.y >= o.y - 1 && d.y <= o.y + (o.h ?? 1));
+    return `${i}: at (${o.x},${o.y}) size ${o.w ?? 1}x${o.h ?? 1}, ${o.c ?? "plain"} roof${door ? `, door (${door.x},${door.y})` : ""}${o.n ? `, already called "${o.n}"` : ""}`;
+  });
+  try {
+    const res = await chat({
+      task: "location", campaignId: loc.campaignId, json: true,
+      messages: [
+        { role: "system", content: LABEL_PROMPT },
+        { role: "user", content: [
+          `PLACE: ${loc.name} (${loc.kind}), map ${b.w}x${b.h} squares`,
+          loc.canonicalDescription,
+          spec.pointsOfInterest?.length ? `Points of interest: ${spec.pointsOfInterest.map((p) => `${p.name}: ${p.description}`).join(" | ")}` : "",
+          `BUILDINGS:\n${list.join("\n")}`,
+        ].filter(Boolean).join("\n\n") },
+      ],
+    });
+    const out = parseJsonLoose(res.content) as { labels?: { i?: number | string; name?: string; kind?: string }[] } | { i?: number | string; name?: string; kind?: string }[];
+    const labels = Array.isArray(out) ? out : out.labels ?? [];
+    const [fresh] = await db.select().from(boards).where(eq(boards.id, rowId));
+    if (!fresh) return;
+    const fb = fresh.baseGrid as unknown as Board & { labeled?: number | boolean };
+    const used = new Set(fb.objects.filter((o) => o.n).map((o) => o.n!.toLowerCase()));
+    let applied = 0;
+    for (const l of labels) {
+      // "i" may come back as 7, "7" or "#7"
+      const n = typeof l.i === "number" ? l.i : parseInt(String(l.i ?? "").replace(/[^0-9]/g, ""), 10);
+      const o = Number.isFinite(n) ? fb.objects[n] : undefined;
+      if (!o || o.t !== "building" || !l.name?.trim()) continue;
+      const name = l.name.trim().slice(0, 40);
+      if (!o.n && used.has(name.toLowerCase())) continue;
+      // a building that already had a name keeps it; its use only comes from a label with that same name
+      if (o.n && o.n.toLowerCase() !== name.toLowerCase()) { const own = buildingUse({ n: o.n }); if (own && own !== "place") o.k = own; continue; }
+      o.n ??= name;
+      used.add(o.n.toLowerCase());
+      applied++;
+      if (String(l.kind ?? "").toLowerCase() === "house") o.k = "house";
+      else { const u = buildingUse({ k: l.kind, n: o.n }); if (u && u !== "place") o.k = u; }
+      const door = fb.objects.find((d) => d.t === "door" && !d.n && d.x >= o.x - 1 && d.x <= o.x + (o.w ?? 1) && d.y >= o.y - 1 && d.y <= o.y + (o.h ?? 1));
+      if (door) { door.n = o.n; if (o.link) door.link = o.link; }
+    }
+    if (!applied) { console.warn(`labelling ${loc.name}: nothing usable came back`); return; }
+    fb.labeled = LABEL_V;
+    await db.update(boards).set({ baseGrid: fb as unknown as Record<string, unknown>, version: fresh.version + 1 }).where(eq(boards.id, rowId));
+  } catch (e) {
+    console.warn(`labelling buildings failed: ${(e as Error).message}`);
+  }
+}
+
+/* ------------------------------------------------------ people moving */
+
+const DIRS8 = ["east", "southeast", "south", "southwest", "west", "northwest", "north", "northeast"];
+/** Compass direction from a to b (north is up). */
+export function compass(a: Spot, b: Spot): string {
+  if (a.x === b.x && a.y === b.y) return "here";
+  const ang = Math.atan2(b.y - a.y, b.x - a.x);
+  return DIRS8[(Math.round(ang / (Math.PI / 4)) + 8) % 8]!;
+}
+const sq = (a: Spot, b: Spot) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
+
+/** A free square right next to `to` (closest to `from`), or null. */
+function besideOf(board: Board, to: Spot, from: Spot, occupied: Set<number>): Spot | null {
+  const c = cells(board);
+  let best: Spot | null = null, bestD = Infinity;
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+    if (!dx && !dy) continue;
+    const x = to.x + dx, y = to.y + dy;
+    if (x < 0 || y < 0 || x >= board.w || y >= board.h) continue;
+    const i = idx(board, x, y);
+    if (c[i]!.block || occupied.has(i)) continue;
+    const d = (x - from.x) ** 2 + (y - from.y) ** 2;
+    if (d < bestD) { bestD = d; best = { x, y }; }
+  }
+  return best;
+}
+
+/**
+ * Life on the map after the hero walked (outside fights): companions follow, someone the hero
+ * is talking with keeps up (or the talk ends when the hero walks off), and the others go about
+ * their business near where they like to be. Returns the paths walked (for the animation).
+ */
+export async function stepNpcs(campaignId: string, locId: string, talking: string[], opts: { idle?: boolean } = {}): Promise<{ paths: Record<string, Spot[]>; stillTalking: string[] }> {
+  const b = await boardFor(locId);
+  if (!b) return { paths: {}, stillTalking: talking };
+  const { board } = b;
+  if (board.scale === "region" || board.scale === "world") return { paths: {}, stillTalking: [] };
+  const state: BoardState = { ...b.state, tokens: { ...b.state.tokens }, anchors: { ...(b.state.anchors ?? {}) } };
+  const hero = state.tokens.hero;
+  if (!hero) return { paths: {}, stillTalking: talking };
+  const people = await db.select({ id: npcs.id, companion: npcs.isCompanion, at: npcs.currentLocationId, alive: npcs.alive, personality: npcs.personality, appearance: npcs.appearance }).from(npcs).where(eq(npcs.campaignId, campaignId));
+  const here = people.filter((p) => p.alive && state.tokens[p.id] && (p.at === locId || p.companion));
+  // spread out the old row of people next to the hero, once
+  const spreadPaths: Record<string, Spot[]> = {};
+  if (!state.spread) {
+    if (isClumped(state, here.filter((p) => !p.companion).map((p) => p.id))) {
+      const occ = new Set<number>([idx(board, hero.x, hero.y)]);
+      for (const p of here) if (p.companion) { const t = state.tokens[p.id]!; occ.add(idx(board, t.x, t.y)); }
+      for (const p of here.filter((x) => !x.companion)) {
+        const s = spotForNewcomer(board, `${p.personality} ${p.appearance}`, hero, occ);
+        spreadPaths[p.id] = [state.tokens[p.id]!, s];
+        state.tokens[p.id] = s; occ.add(idx(board, s.x, s.y)); delete state.anchors![p.id];
+      }
+    }
+    state.spread = true;
+  }
+  const occupied = () => new Set(Object.entries(state.tokens).map(([, s]) => idx(board, s.x, s.y)));
+  const c = cells(board);
+  const paths: Record<string, Spot[]> = { ...spreadPaths };
+  const stillTalking: string[] = [];
+  const go = (id: string, to: Spot, budgetFt: number) => {
+    const from = state.tokens[id]!;
+    const occ = occupied(); occ.delete(idx(board, from.x, from.y));
+    const r = pathTo(board, from, to, budgetFt, occ);
+    if (!r || !r.path.length) return false;
+    state.tokens[id] = r.path[r.path.length - 1]!;
+    paths[id] = [from, ...r.path];
+    return true;
+  };
+  for (const p of here) {
+    const at = state.tokens[p.id]!;
+    if (!state.anchors![p.id]) state.anchors![p.id] = { ...at };
+    if (p.companion) {
+      if (sq(at, hero) > 1) { const spot = besideOf(board, hero, at, occupied()); if (spot) go(p.id, spot, 100_000); }
+      continue;
+    }
+    if (talking.includes(p.id)) {
+      const d = sq(at, hero);
+      if (d <= 2) { stillTalking.push(p.id); continue; }
+      if (d <= 7) {
+        // they walk along with the hero for a bit
+        const spot = besideOf(board, hero, at, occupied());
+        if (spot && go(p.id, spot, 10 * board.ftPerTile)) { stillTalking.push(p.id); state.anchors![p.id] = { ...state.tokens[p.id]! }; continue; }
+      }
+      continue; // the hero walked off: the talk is over
+    }
+    // going about their business (a little slower when only time passes)
+    if (Math.random() > (opts.idle ? 0.3 : 0.45)) continue;
+    const anchor = state.anchors![p.id]!;
+    for (let tries = 0; tries < 8; tries++) {
+      const t = { x: anchor.x + Math.round((Math.random() * 2 - 1) * 4), y: anchor.y + Math.round((Math.random() * 2 - 1) * 4) };
+      if (t.x < 0 || t.y < 0 || t.x >= board.w || t.y >= board.h) continue;
+      const i = idx(board, t.x, t.y);
+      if (c[i]!.block || occupied().has(i) || sq(t, hero) <= 1 || sq(t, at) < 1) continue;
+      if (go(p.id, t, 5 * board.ftPerTile)) break;
+    }
+  }
+  await saveState(b.id, state);
+  return { paths, stillTalking };
+}
+
+/** The DM moves someone on the map: to the hero, a person, an exit, a point of interest or a thing. */
+export async function moveNpcToward(campaignId: string, locId: string, npcId: string, target: string, people: { id: string; name: string }[], heroName: string): Promise<{ ok: boolean; message: string }> {
+  const b = await boardFor(locId);
+  if (!b) return { ok: false, message: "The map is still being drawn; just narrate it." };
+  const { board } = b;
+  const from = b.state.tokens[npcId];
+  if (!from) return { ok: false, message: "They are not on this map." };
+  const t = target.trim().toLowerCase().replace(/^(the|a|an)\s+/, "");
+  let goal: Spot | null = null;
+  if (/^(hero|me|you|player)$/.test(t) || heroName.toLowerCase().startsWith(t) || t.startsWith(heroName.toLowerCase().split(" ")[0]!)) goal = b.state.tokens.hero ?? null;
+  const person = people.find((p) => p.id !== npcId && (p.name.toLowerCase() === t || p.name.toLowerCase().split(" ")[0] === t.split(" ")[0]));
+  if (!goal && person) goal = b.state.tokens[person.id] ?? null;
+  goal ??= findOnMap(board, t)?.spot ?? null;
+  if (!goal) return { ok: false, message: `There is no "${target}" on the map; just narrate it.` };
+  const occupied = new Set(Object.entries(b.state.tokens).filter(([k]) => k !== npcId).map(([, s]) => idx(board, s.x, s.y)));
+  const cl = cells(board);
+  const gi = idx(board, goal.x, goal.y);
+  const stand = cl[gi]!.block || occupied.has(gi) ? besideOf(board, goal, from, occupied) ?? nearestFree(board, goal, occupied) : goal;
+  const route = pathTo(board, from, stand, 100_000, occupied);
+  if (!route) return { ok: false, message: "They can't get there from where they are." };
+  const state: BoardState = { ...b.state, tokens: { ...b.state.tokens, [npcId]: stand }, anchors: { ...(b.state.anchors ?? {}), [npcId]: stand } };
+  await saveState(b.id, state);
+  void campaignId;
+  return { ok: true, message: `Moved ${route.costFt} ft, now next to ${target}.` };
+}
+
+/* --------------------------------------- where the hero is, for the DM */
+
+function nameOfThing(o: Board["objects"][number]): string | null {
+  if (o.t === "building") {
+    if (!o.n) return null;
+    const use = o.k ?? buildingUse(o);
+    return use && use !== "place" && !o.n.toLowerCase().includes(use) ? `${o.n} (${use})` : o.n;
+  }
+  return o.n ?? null;
+}
+
+/**
+ * What the map says right now: where the hero stands (what's around them) and who is here,
+ * how far and which way, and whether they can see the hero. Long form for the DM's context,
+ * short form to go with the player's message.
+ */
+export async function sceneNow(campaignId: string, locId: string, locName: string): Promise<{ long: string; short: string } | null> {
+  const b = await boardFor(locId);
+  const hero = b?.state.tokens.hero;
+  if (!b || !hero) return null;
+  const { board } = b;
+  if (board.scale === "region" || board.scale === "world") return null;
+  const ft = (s: Spot) => sq(s, hero) * board.ftPerTile;
+  const cl = cells(board);
+  const ground = TERRAIN[board.ground[idx(board, hero.x, hero.y)] as keyof typeof TERRAIN] ?? "open ground";
+
+  // landmarks: named buildings (measured to their nearest square), points of interest, exits, named things
+  const marks: { name: string; d: number; dir: string }[] = [];
+  const seen = new Set<string>();
+  for (const o of board.objects) {
+    const name = nameOfThing(o);
+    if (!name || o.t === "door" || seen.has(name)) continue;
+    seen.add(name);
+    const near = { x: Math.max(o.x, Math.min(o.x + (o.w ?? 1) - 1, hero.x)), y: Math.max(o.y, Math.min(o.y + (o.h ?? 1) - 1, hero.y)) };
+    marks.push({ name, d: ft(near), dir: compass(hero, near) });
+  }
+  for (const [k, v] of Object.entries(board.pois)) if (!seen.has(k)) marks.push({ name: k, d: ft(v), dir: compass(hero, v) });
+  for (const [k, v] of Object.entries(board.exits)) marks.push({ name: `the way out "${k}"`, d: ft(v), dir: compass(hero, v) });
+  marks.sort((a, b) => a.d - b.d);
+  const close = marks.slice(0, 4).map((m) => (m.d <= board.ftPerTile ? `right next to ${m.name}` : `${m.d} ft ${m.dir} of the hero: ${m.name}`));
+  const door = board.objects.find((o) => o.t === "door" && o.n && sq(o, hero) <= 1);
+
+  // the people on this map
+  const rows = await db.select().from(npcs).where(and(eq(npcs.campaignId, campaignId), eq(npcs.alive, true)));
+  const here = rows.filter((n) => b.state.tokens[n.id] && (n.currentLocationId === locId || n.isCompanion));
+  const att = (a: number) => (a >= 3 ? "friendly" : a >= 1 ? "warm" : a <= -3 ? "hostile" : a <= -1 ? "wary" : "neutral");
+  const who = here.map((n) => {
+    const s = b.state.tokens[n.id]!;
+    const role = (n.personality.split(".")[0] ?? "").slice(0, 40);
+    const sees = clearLine(board, s, hero, cl);
+    return { n, text: `${n.name}${role ? ` (${role})` : ""}${n.isCompanion ? " [companion]" : ""}, ${att(n.attitude)}, ${ft(s) <= board.ftPerTile ? "right beside the hero" : `${ft(s)} ft ${compass(hero, s)}`}${sees ? "" : ", out of sight"}`, d: ft(s) };
+  }).sort((a, b) => a.d - b.d);
+
+  const where = `${door ? `at the door of ${door.n}` : `on ${ground}`}`;
+  const long = [
+    `WHERE THE HERO IS RIGHT NOW (from the map; this is the truth, the player sees it too): in ${locName}, ${where} at square (${hero.x},${hero.y}). Around: ${close.join("; ") || "nothing notable nearby"}.`,
+    who.length
+      ? `WHO IS HERE NOW: ${who.map((w) => w.text).join(" | ")}. Only these people are present in ${locName}; anyone else is elsewhere and can't hear or join in unless they arrive (then move them with move_npc). People more than ~60 ft away or out of sight can't hear normal talk.`
+      : `WHO IS HERE NOW: nobody else is in ${locName} right now.`,
+  ].join("\n");
+  const short = `[Map: ${locName}, ${where}${marks[0] ? `, nearest: ${marks[0].name} ${marks[0].d} ft ${marks[0].dir}` : ""}. Present: ${who.length ? who.map((w) => `${w.n.name} ${w.d} ft`).join(", ") : "nobody"}.]`;
+  return { long, short };
 }

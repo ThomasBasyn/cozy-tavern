@@ -10,7 +10,7 @@ import { buildSchema } from "../game/character.js";
 import { deriveHeroSheet, type HeroState } from "../game/hero.js";
 import { isBusy } from "../game/turn.js";
 import {
-  ancestry, boardFor, ensureParent, exploreFrom, heroMarkerOn, moveHero, moveSchema, scaleOfLocation, sensesOf, syncTokens,
+  ancestry, boardFor, ensureParent, stepNpcs, exploreFrom, heroMarkerOn, moveHero, moveSchema, scaleOfLocation, sensesOf, syncTokens,
   type BoardState, type TokenInfo,
 } from "../game/board.js";
 import { loadPlay, tryLock, unlock } from "../game/turn.js";
@@ -22,6 +22,8 @@ import type { RollEvent } from "../game/dm-tools.js";
 
 const uuid = z.string().uuid();
 const zooming = new Map<string, Promise<string | null>>();
+
+const ticked = new Map<string, number>();
 
 export async function boardRoutes(app: FastifyInstance): Promise<void> {
   app.addHook("preHandler", requireAuth);
@@ -158,6 +160,24 @@ export async function boardRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
+  /** Time passes on the map: people go about their business (the page asks every few seconds while you look). */
+  app.post<{ Params: { id: string } }>("/api/campaigns/:id/board/tick", async (req, reply) => {
+    const p = await load(req.params.id, req.user!.id);
+    if (!p) return reply.code(404).send({ error: "Campaign not found" });
+    const locId = p.c.currentLocationId;
+    if (!locId || isBusy(p.c.id) || encounterOf(p.c) || (p.c.scene?.foes ?? []).some((f) => !f.down)) return { paths: {} };
+    const last = ticked.get(p.c.id) ?? 0;
+    if (Date.now() - last < 4000) return { paths: {} };
+    ticked.set(p.c.id, Date.now());
+    if (!tryLock(p.c.id)) return { paths: {} };
+    try {
+      const life = await stepNpcs(p.c.id, locId, p.c.scene?.talkingTo ?? [], { idle: true });
+      return { paths: life.paths };
+    } finally {
+      unlock(p.c.id);
+    }
+  });
+
   /** Move the hero on their current board, within the movement they have left this turn. */
   app.post<{ Params: { id: string } }>("/api/campaigns/:id/board/move", async (req, reply) => {
     const body = moveSchema.safeParse(req.body);
@@ -217,8 +237,20 @@ export async function boardRoutes(app: FastifyInstance): Promise<void> {
         pendingEvent: seen ? noticeEvent(seen.names, p.build.name, loc?.name ?? "this place", sneak) : scene.pendingEvent ?? null,
       },
     }).where(eq(campaigns.id, p.c.id));
+    // the people here go on with their day (and whoever you talk with keeps up)
+    let paths: Record<string, { x: number; y: number }[]> = { hero: [r.from, ...r.path] };
+    if (!legacyFight && !seen) {
+      const life = await stepNpcs(p.c.id, locId, scene.talkingTo ?? []).catch(() => null);
+      if (life) {
+        paths = { ...paths, ...life.paths };
+        if ((scene.talkingTo ?? []).length !== life.stillTalking.length) {
+          const [now] = await db.select({ scene: campaigns.scene }).from(campaigns).where(eq(campaigns.id, p.c.id));
+          if (now) await db.update(campaigns).set({ scene: { ...now.scene, talkingTo: life.stillTalking } }).where(eq(campaigns.id, p.c.id));
+        }
+      }
+    }
     return {
-      ok: true, path: r.path, end: r.end, usedFt: used + (legacyFight ? r.costFt : 0), speedFt: p.sheet.speed, explored: r.state.explored,
+      ok: true, path: r.path, end: r.end, paths, usedFt: used + (legacyFight ? r.costFt : 0), speedFt: p.sheet.speed, explored: r.state.explored,
       // someone hostile saw you: the DM reacts (the client asks for that turn)
       spotted: seen ? { names: seen.names, roll: seen.roll } : null,
     };

@@ -704,10 +704,8 @@ export function paintObjects(ctx: Ctx, b: Board, T: number) {
     for (const p of b.places) placeIcon(ctx, p, T, r);
     for (const p of b.places) label(ctx, p.name, (p.x + 0.5) * T, (p.y + 0.5) * T + T * (p.kind === "city" ? 1.7 : 1.15), Math.round(T * (p.kind === "city" ? 0.95 : p.kind === "town" ? 0.8 : 0.7)));
     for (const o of b.objects.filter((x) => x.t === "label" && x.n)) label(ctx, o.n!, (o.x + 0.5) * T, (o.y + 0.5) * T, Math.round(T * 0.9), true, "#3a2e1e", "rgba(240,228,200,0.55)");
-  } else {
-    // names of buildings that are known places
-    for (const o of b.objects) if (o.t === "building" && o.n) label(ctx, o.n, (o.x + (o.w ?? 1) / 2) * T, (o.y + (o.h ?? 1) / 2) * T, Math.round(T * 0.32), false, "#f4e8cc", "rgba(20,12,6,0.75)");
   }
+  // town and site maps: building names are drawn live over the map (BoardView), so they stay readable at any zoom
 }
 
 export { label as drawLabel };

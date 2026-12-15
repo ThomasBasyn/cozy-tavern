@@ -17,7 +17,7 @@ import {
 } from "../db/schema.js";
 import { levelForXp } from "@cozytavern/rules";
 import { indexCampaign, recall, type Recalled } from "../ai/memory.js";
-import { boardFor, moveHeroToward, sensesOf, syncTokens } from "./board.js";
+import { boardFor, moveHeroToward, moveNpcToward, placeHints, sceneNow, sensesOf, syncTokens } from "./board.js";
 import { chat, chatStream, AiError, type ChatMessage, type ToolCall } from "../ai/openrouter.js";
 import { buildSchema, type Build } from "./character.js";
 import { deriveHeroSheet, type HeroState, type InvItem } from "./hero.js";
@@ -31,7 +31,18 @@ import { autoPaint, facesBusy, facesReady, turnsSinceMoment } from "./art.js";
 import { ensureGazetteer, expandStub, isStub, sideContentBlock } from "./gazetteer.js";
 
 /** Tools the DM can't use while a fight runs on the board (the board does these). */
-const FIGHT_LOCKED = new Set(["hero_attack", "enemy_attack", "damage_foe", "cast_spell", "death_save", "move_hero", "enter_location"]);
+/** "I head to the guildhall and look around" -> "guildhall" (a place on this map the player walks to). */
+export function walkIntent(text: string): string | null {
+  const m = /\b(?:go|goes|head|heads|walk|walks|move|moves|step|steps|stroll|wander|hurry|run|return|cross|make my way|approach)\b(?:\s+(?:back|over|up|down|across|straight|quickly|calmly|slowly))*\s+(?:to|into|towards?|toward|over to|up to|inside|in)\s+(?:the\s+)?([^,.;!?]{2,60})/i.exec(text);
+  if (!m) return null;
+  let t = m[1]!.replace(/\s+(?:and|then|to|while|so|but|where|with)\b.*$/i, "").trim();
+  if (/^(him|her|them|it|there|here|me|you|that|this|someone|somewhere|sleep|bed)$/i.test(t)) return null;
+  t = t.replace(/^(that|this)\s+/i, "");
+  if (/^(building|house|place|door|one|way)$/i.test(t)) return null;
+  return t.length >= 3 ? t : null;
+}
+
+const FIGHT_LOCKED = new Set(["hero_attack", "enemy_attack", "damage_foe", "cast_spell", "death_save", "move_hero", "move_npc", "enter_location"]);
 
 function fightBlock(enc: Encounter): string {
   const cur = current(enc);
@@ -178,6 +189,7 @@ async function buildContext(play: NonNullable<Awaited<ReturnType<typeof loadPlay
 
   // where everyone stands on the board
   let boardBlock = "";
+  const scene = locationId && canon ? await sceneNow(c.id, locationId, canon.name).catch(() => null) : null;
   if (locationId) {
     const b = await boardFor(locationId).catch(() => null);
     const hero = b?.state.tokens.hero;
@@ -190,7 +202,7 @@ async function buildContext(play: NonNullable<Awaited<ReturnType<typeof loadPlay
         ...Object.entries(bd.exits).map(([k, v]) => `exit "${k}" ${ft(v)} ft`),
         ...Object.entries(bd.pois).map(([k, v]) => `${k} ${ft(v)} ft`),
       ];
-      boardBlock = `BOARD: the player moves the hero on a ${bd.scale} map (1 square = ${bd.ftPerTile} ft); hero at square (${hero.x},${hero.y}). Distances: ${near.join(", ") || "nothing notable"}. Respect this position; when the hero moves somewhere in the story, call move_hero. Outside fights the player also walks around the map freely by themselves: don't narrate those walks, only react when the map reports an event.`;
+      boardBlock = `BOARD: the player moves the hero on a ${bd.scale} map (1 square = ${bd.ftPerTile} ft); hero at square (${hero.x},${hero.y}). Distances: ${near.join(", ") || "nothing notable"}. Respect this position; when the hero moves somewhere in the story, call move_hero; when someone else walks somewhere (comes over, leaves through a door, goes to the bar), call move_npc. Outside fights the player also walks around the map freely by themselves: don't narrate those walks, only react when the map reports an event.${scene ? `\n${scene.long}` : ""}`;
     }
   }
 
@@ -211,7 +223,7 @@ async function buildContext(play: NonNullable<Awaited<ReturnType<typeof loadPlay
     await sideContentBlock(c.id, locationId).catch(() => ""),
   ].filter(Boolean).join("\n\n");
 
-  return { system, state: state2, sheet, canon };
+  return { system, state: state2, sheet, canon, sceneShort: scene?.short ?? "" };
 }
 
 async function recentHistory(campaignId: string): Promise<ChatMessage[]> {
@@ -304,6 +316,16 @@ export async function playTurn(campaignId: string, userId: string, input: TurnIn
     let fightBoardId: string | null = null;
     const foes: Foe[] = enc ? [] : structuredClone(c.scene?.foes ?? []);
     let locationId = c.currentLocationId;
+    // "I head to the smithy": the hero walks there on the map first, so the DM sees them at the right door
+    if (input.kind === "player" && locationId && !enc && !foes.some((f) => !f.down)) {
+      const goal = walkIntent(input.text);
+      if (goal) {
+        const sheet0 = deriveHeroSheet(play.build, play.state);
+        const people = await db.select({ id: npcs.id, name: npcs.name }).from(npcs).where(and(eq(npcs.campaignId, c.id), eq(npcs.alive, true)));
+        const r = await moveHeroToward(c.id, locationId, goal, people, 100_000, sensesOf(sheet0, play.state)).catch(() => null);
+        if (r?.ok) emit("board", { moved: true });
+      }
+    }
     const ctxData = await buildContext(play, locationId, foes, input.kind === "start" ? "" : input.text);
     if (enc) refreshHero(enc, play, ctxData.sheet);
     const history = input.kind === "start" ? [] : await recentHistory(c.id);
@@ -312,13 +334,15 @@ export async function playTurn(campaignId: string, userId: string, input: TurnIn
       : input.kind === "event"
         ? `[MAP EVENT, not the player's words: ${input.text} React as the DM in 30-90 words: how they notice the hero and what they do right now, true to who they are (call out, raise the alarm, follow, come closer, or attack, and then call add_foes). Don't move the hero and don't decide for them. End at a moment the player can respond.]`
         : input.text;
+    // the map's view of right now goes with the player's words (where they stand, who is here)
+    const playerMsg = input.kind === "player" && ctxData.sceneShort ? `${playerText}\n\n${ctxData.sceneShort}` : playerText;
 
     const messages: ChatMessage[] = [
       { role: "system", content: ctxData.system },
       { role: "system", content: ctxData.state },
       ...(enc ? [{ role: "system" as const, content: fightBlock(enc) }] : []),
       ...history,
-      { role: "user", content: playerText },
+      { role: "user", content: playerMsg },
     ];
 
     const rollEvents: RollEvent[] = [];
@@ -362,6 +386,16 @@ Narrate how the fight breaks out and exactly these results (no other hits, misse
         const b = await boardFor(locationId);
         if (!b) return "The map is still being drawn; just narrate the movement.";
         const r = await moveHeroToward(c.id, locationId, target, ctxData.canon?.npcs ?? [], foes.some((f) => !f.down) ? Math.max(0, ctxData.sheet.speed - (c.scene?.movedFt ?? 0)) : 100_000, sensesOf(ctxData.sheet, play.state));
+        if (r.ok) emit("board", { moved: true });
+        return r.message;
+      },
+      moveNpc: async (name, target) => {
+        if (!locationId) return "No map here.";
+        const people = await db.select({ id: npcs.id, name: npcs.name }).from(npcs).where(and(eq(npcs.campaignId, c.id), eq(npcs.alive, true)));
+        const n = name.trim().toLowerCase();
+        const who = people.find((p) => p.name.toLowerCase() === n) ?? people.find((p) => p.name.toLowerCase().split(" ")[0] === n.split(" ")[0]);
+        if (!who) return `Nobody called "${name}" is known. Add them with finish_turn.new_npcs first.`;
+        const r = await moveNpcToward(c.id, locationId, who.id, target, people, play.build.name);
         if (r.ok) emit("board", { moved: true });
         return r.message;
       },
@@ -512,8 +546,11 @@ Narrate how the fight breaks out and exactly these results (no other hits, misse
       // the DM told the start of the fight; the hero's own actions get told at the end of the round
       if (!fightBefore) { fight.narratedTo = fight.log.length; fight.heroDid = []; }
     }
-    const known = await db.select({ id: npcs.id, name: npcs.name }).from(npcs).where(eq(npcs.campaignId, c.id));
+    const known = await db.select({ id: npcs.id, name: npcs.name, at: npcs.currentLocationId }).from(npcs).where(eq(npcs.campaignId, c.id));
     const voice = segmentNarration(narration, known, finish.dialogue);
+    // who the hero is talking with (they keep near the hero on the map while the talk goes on)
+    const spoke = new Set(finish.dialogue.map((d) => d.speaker.trim().toLowerCase()));
+    const talkingTo = known.filter((n) => n.at === locationId && (spoke.has(n.name.toLowerCase()) || [...spoke].some((x) => n.name.toLowerCase().split(" ")[0] === x.split(" ")[0]))).map((n) => n.id);
     await db.update(turns).set({ stateDelta: { summary: finish.summary, model: lastModel, rolls: rollEvents.map((r) => r.id), finish: finish as unknown as Record<string, unknown>, changes: changes.lines, voice } }).where(eq(turns.id, applied.dmTurnId));
     const minute = c.inGameTime.minute + (finish.minutes_passed ?? 0);
     await db.update(campaigns).set({
@@ -524,6 +561,7 @@ Narrate how the fight breaks out and exactly these results (no other hits, misse
           // who already spotted the hero here (forgotten when the hero goes somewhere else)
           noticed: locationId === c.scene?.noticedAt ? c.scene?.noticed ?? [] : [], noticedAt: locationId === c.scene?.noticedAt ? locationId : null,
           pendingEvent: null,
+          talkingTo,
         },
       }),
       inGameTime: { day: c.inGameTime.day + Math.floor(minute / 1440), minute: minute % 1440 },
@@ -587,7 +625,7 @@ async function execute(call: ToolCall, ctx: ToolContext, onFinish: (f: FinishPay
 const EXTRACT = `You read one turn of a D&D game and list what changed. Return ONE JSON object with these keys (use empty arrays / 0 when nothing changed; only include what the narration clearly states):
 { "mood": "calm|tavern|exploration|tense|combat|dungeon|boss|sad|triumphant|mystery", "summary": "one sentence",
   "world_events": [{ "target": "location|exit|npc", "name": "...", "change": "...", "reason": "..." }],
-  "new_npcs": [{ "name", "role", "appearance", "personality", "attitude" }],
+  "new_npcs": [{ "name", "role", "appearance", "personality", "attitude", "at" }],
   "npc_updates": [{ "name", "attitude_delta", "remembers", "status": "here|left|dead|joined_party|left_party" }],
   "quest_updates": [{ "title", "status": "active|completed|failed", "note" }],
   "facts": [{ "kind": "decision|promise|debt|secret|relationship|lore|lead", "text" }],
@@ -637,6 +675,7 @@ async function applyFinish(play: NonNullable<Awaited<ReturnType<typeof loadPlay>
       attitude: Math.max(-5, Math.min(5, n.attitude ?? 0)), homeLocationId: locationId, currentLocationId: locationId, voiceId: formatSpec(voice),
     }).returning({ id: npcs.id });
     void autoPaint({ campaignId: c.id, npcs: [row!.id] });
+    if (n.at?.trim()) placeHints.set(row!.id, n.at.trim());
     lines.push(`Met ${n.name}`);
   }
 

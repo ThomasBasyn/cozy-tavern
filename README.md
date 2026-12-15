@@ -203,6 +203,17 @@ Each place has a rumour, and the settlements have side jobs from people who live
 
 The 👥 button on the map switches between everyone, only you, and nobody, so you can see the map itself. During a fight everyone is always shown.
 
+## Life on the map
+
+- **People move around.** Every few seconds while you look at the map, and every time you walk, the people here go about their business near where they like to be.
+- **New people appear where they belong**: where the DM says they are, or by the building their description mentions (the guild doorman at the guildhall door). Otherwise they are spread around you, never in a row.
+  - Your companions follow you.
+  - Someone you're talking with walks along for a bit. If you walk off, the talk is over.
+  - The DM can move people too (move_npc): someone comes over, heads to the bar, leaves through a door. Tokens glide along their path instead of jumping.
+- **Every building has a name.** Public ones show it on the map with an icon: 🍺 tavern, ⚒ smithy, ⛪ temple, 🪙 shop, 🐎 stable and so on. Homes have a name too ("Netmaker's Cottage") but no label. Older town maps get their names once, the first time they're opened.
+- **"I head to the guildhall" really walks you there.** Your hero goes to its door on the map before the DM answers. The same happens with "Go to …" on a building.
+- **The DM always knows where you are.** With every message it gets your spot (what you're standing next to and how far each place is) and who is there (how far, which way, and whether they can see you). People who aren't there can't hear you.
+
 ## Walking around freely
 
 Outside fights you can walk anywhere on the map, as far as you like. The DM stays quiet while you do.

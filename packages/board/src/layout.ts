@@ -18,7 +18,7 @@ export interface Layout {
   areas?: { terrain: string; rect?: [number, number, number, number]; ellipse?: [number, number, number, number]; poly?: XY[] }[];
   paths?: { terrain: string; width?: number; points: XY[] }[];
   rooms?: { rect: [number, number, number, number]; floor?: string; wall?: string; doors?: XY[]; name?: string }[];
-  buildings?: { rect: [number, number, number, number]; roof?: string; name?: string; door?: XY; link?: string | null }[];
+  buildings?: { rect: [number, number, number, number]; roof?: string; name?: string; kind?: string; door?: XY; link?: string | null }[];
   objects?: { t: string; x: number; y: number; w?: number; h?: number; r?: number; n?: string; c?: string; link?: string | null }[];
   scatter?: { t: string; area: [number, number, number, number]; density?: number }[];
   spawn?: XY;
@@ -137,7 +137,8 @@ export function rasterize(layout: Layout, seed: number): Board {
   for (const b of layout.buildings ?? []) {
     const [x, y, w, h] = b.rect.map((v) => Math.round(v)) as [number, number, number, number];
     if (w < 2 || h < 2) continue;
-    objects.push({ t: "building", x, y, w, h, c: b.roof ?? (rand() < 0.5 ? "thatch" : "red"), n: b.name, link: b.link ?? null });
+    const k = b.kind && !/^(house|home|cottage|hut)$/i.test(b.kind) ? String(b.kind).toLowerCase().slice(0, 20) : undefined;
+    objects.push({ t: "building", x, y, w, h, c: b.roof ?? (rand() < 0.5 ? "thatch" : "red"), n: b.name, ...(k ? { k } : {}), link: b.link ?? null });
     if (b.door) objects.push({ t: "door", x: Math.round(b.door[0]), y: Math.round(b.door[1]), n: b.name, link: b.link ?? null });
   }
 

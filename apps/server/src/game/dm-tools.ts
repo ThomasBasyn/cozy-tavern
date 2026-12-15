@@ -76,6 +76,10 @@ export const DM_TOOLS: ToolDef[] = [
   fn("move_hero", "Move the hero's token on the map when they walk somewhere in the scene (to a person, an exit or a thing). In a fight they can't go further than their speed.", {
     target: { type: "string", description: "Name of a person, exit label, point of interest or object (e.g. 'the bar', 'Marta Quill', 'Front door')." },
   }, ["target"]),
+  fn("move_npc", "Move someone else's token on the map when they walk somewhere in the scene: comes over to the hero, goes to the bar, heads for a door. (When they leave the place for good, also set npc_updates status 'left'.)", {
+    name: { type: "string", description: "Exact name of the person." },
+    target: { type: "string", description: "'the hero', a person's name, an exit label, a point of interest, a building or a thing (e.g. 'the bar', 'Front door', 'The Rusty Anvil')." },
+  }, ["name", "target"]),
   fn("finish_turn", "ALWAYS call this exactly once, at the very end of every turn, after your narration. Records what changed. Leave arrays empty when nothing changed.", {
     mood: { type: "string", enum: ["calm", "tavern", "exploration", "tense", "combat", "dungeon", "boss", "sad", "triumphant", "mystery"] },
     summary: { type: "string", description: "One sentence: what happened this turn (for memory)." },
@@ -84,6 +88,7 @@ export const DM_TOOLS: ToolDef[] = [
       change: { type: "string" }, reason: { type: "string" } }, required: ["target", "change", "reason"], additionalProperties: false } },
     new_npcs: { type: "array", items: { type: "object", properties: {
       name: { type: "string" }, role: { type: "string" }, appearance: { type: "string", description: "One sentence that starts with who they are: 'A stout old woman with…', 'A wiry young man in…'." }, personality: { type: "string" }, attitude: { type: "integer" },
+      at: { type: "string", description: "Where on the map they are right now: a building, door, point of interest or thing by its name (e.g. 'Ferrymen's Guildhall', 'the wharf'), or 'with the hero'." },
       voice: { type: "object", description: "How they sound (used to give them their own voice).", properties: {
         gender: { type: "string", enum: ["male", "female"] }, age: { type: "string", enum: ["young", "adult", "old"] },
         accent: { type: "string", enum: ["american", "british"] }, timbre: { type: "string", enum: ["deep", "warm", "bright", "rough", "soft"] } },
@@ -129,6 +134,7 @@ export interface ToolContext {
   emit: (event: string, data: unknown) => void;
   enterLocation: (args: { exit_label?: string; new_place?: { name?: string; kind?: string; hint: string } }) => Promise<string>;
   moveHero?: (target: string) => Promise<string>;
+  moveNpc?: (name: string, target: string) => Promise<string>;
   /** fights on the board: returns null when there's no map (then foes are only tracked) */
   combat?: {
     addFoes: (foes: { monster?: string; name: string; count?: number; ac?: number; hp?: number }[], surprise: "party" | "foes" | null) => Promise<string | null>;
@@ -327,6 +333,8 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
       return ctx.enterLocation(args as never);
     case "move_hero":
       return ctx.moveHero ? ctx.moveHero(String(args.target ?? "")) : "No map.";
+    case "move_npc":
+      return ctx.moveNpc ? ctx.moveNpc(String(args.name ?? ""), String(args.target ?? "")) : "No map.";
     case "finish_turn":
       return "Turn recorded.";
     default:
@@ -375,7 +383,7 @@ export const finishSchema = z.object({
   summary: z.string().default(""),
   world_events: z.array(z.object({ target: z.enum(["location", "exit", "npc"]), name: z.string().optional(), change: z.string(), reason: z.string() })).default([]),
   new_npcs: z.array(z.object({
-    name: z.string(), role: z.string().optional(), appearance: z.string(), personality: z.string(), attitude: z.number().int().optional(),
+    name: z.string(), role: z.string().optional(), appearance: z.string(), personality: z.string(), attitude: z.number().int().optional(), at: z.string().optional(),
     voice: z.object({ gender: z.string().optional(), age: z.string().optional(), accent: z.string().optional(), timbre: z.string().optional() }).optional(),
   })).default([]),
   dialogue: z.array(z.object({ speaker: z.string(), first_words: z.string() })).default([]),
