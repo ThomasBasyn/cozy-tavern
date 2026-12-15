@@ -108,6 +108,8 @@
         else if (ev === "location") moved = true;
         else if (ev === "board") boardTick++;
         else if (ev === "combat") boardLive = d;
+        else if (ev === "status") live.status = d.text;
+        else if (ev === "board") boardTick++;
         else if (ev === "done") live.changes = d.changes?.lines ?? [];
         else if (ev === "error") { failed = true; error = d.error; }
       });
@@ -159,12 +161,12 @@
   });
 
   /** Fight requests that stream: the enemies act on the map, then the DM tells the round. */
-  async function streamFight(url: string, body: unknown = {}) {
+  async function streamFight(url: string, body: unknown = {}, status = "The enemies make their moves…") {
     if (busy) return;
     narrator.unlock();
     narrator.stop();
     error = "";
-    live = { kind: "dm", text: "", rolls: [], status: "The enemies make their moves…", changes: [] };
+    live = { kind: "dm", text: "", rolls: [], status, changes: [] };
     toBottom(true);
     try {
       await postStream(url, body, (ev, d) => {
@@ -173,6 +175,8 @@
         else if (ev === "roll") { live.rolls = [...live.rolls, d]; toBottom(); }
         else if (ev === "hero" && c?.hero) Object.assign(c.hero.state, d);
         else if (ev === "combat") boardLive = d;
+        else if (ev === "status") live.status = d.text;
+        else if (ev === "board") boardTick++;
         else if (ev === "done") live.changes = d.changes?.lines ?? [];
         else if (ev === "error") error = d.error;
       });

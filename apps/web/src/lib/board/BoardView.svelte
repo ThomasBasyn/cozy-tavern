@@ -12,7 +12,7 @@
   interface Action { label: string; run: () => void; primary?: boolean }
   let {
     data, onMove, onAction, onZoomOut, onZoomIn, onHome, zooming = false,
-    targeting = null, onTarget, onStartFight, onQuickAttack, hud,
+    targeting = null, onTarget, onStartFight, onQuickAttack, hud, sneak = false, onSneak,
   }: {
     data: BoardPayload;
     onMove: (to: Spot) => Promise<string | null>;
@@ -30,6 +30,9 @@
     onQuickAttack?: (token: Token) => void;
     /** the fight controls, drawn over the map */
     hud?: Snippet;
+    /** walking stealthily (outside fights) */
+    sneak?: boolean;
+    onSneak?: (on: boolean) => void;
   } = $props();
 
   let host = $state<HTMLDivElement | null>(null);
@@ -49,7 +52,8 @@
   const hero = $derived(data.tokens.find((t) => t.kind === "hero") ?? null);
   const fight = $derived(data.combat && data.combat.status === "active" ? data.combat : null);
   // in a fight you only move on your own turn
-  const budget = $derived(fight && !fight.yourTurn ? 0 : Math.max(0, data.movement.speedFt - data.movement.usedFt));
+  const free = $derived(!fight && !!data.movement.free);
+  const budget = $derived(fight && !fight.yourTurn ? 0 : free ? 100_000 : Math.max(0, data.movement.speedFt - data.movement.usedFt));
   const local = $derived(data.heroHere && !big);
   const occupied = $derived(new Set(data.tokens.filter((t) => t.kind !== "hero").map((t) => idx(b, t.x, t.y))));
   const reachable = $derived(local && hero && budget > 0 ? reach(b, hero, budget, occupied).cost : new Map<number, number>());
@@ -157,7 +161,7 @@
     if (painted.light) ctx.drawImage(painted.light, 0, 0);
 
     // where you can walk this turn
-    if (local && reachable.size > 1 && !targeting) {
+    if (local && reachable.size > 1 && !targeting && !free) {
       ctx.fillStyle = "rgba(240,214,138,0.13)";
       for (const [i] of reachable) { if (explored && !explored.has(i)) continue; ctx.fillRect((i % b.w) * T + 1, Math.floor(i / b.w) * T + 1, T - 2, T - 2); }
     }
@@ -401,7 +405,7 @@
         }
       }
     } else if (token?.kind === "hero") {
-      title = token.name; sub = data.heroHere ? `${budget} ft of movement left this turn` : "You are here";
+      title = token.name; sub = data.heroHere ? (free ? "Tap anywhere to walk there" : `${budget} ft of movement left this turn`) : "You are here";
       if (token.conditions?.length) sub += ` · ${token.conditions.join(", ")}`;
     }
     if (exit) {
@@ -429,7 +433,7 @@
         selected = null;
         return;
       }
-      actions.unshift({ label: `Walk here (${reachable.get(i)} ft)`, run: async () => { const err = await onMove(s); if (err) message = err; selected = null; }, primary: true });
+      actions.unshift({ label: free ? `${sneak ? "Sneak" : "Walk"} here (${reachable.get(i)} ft)` : `Walk here (${reachable.get(i)} ft)`, run: async () => { const err = await onMove(s); if (err) message = err; selected = null; }, primary: true });
     } else if (local && !title && !cells(b)[i]!.block && hero) {
       message = fight && !fight.yourTurn ? "Wait for your turn." : budget <= 0 ? (fight ? "No movement left. Dash for more, or end your turn." : "No movement left this turn. Send your next action to move again.") : "Too far for the movement you have left this turn.";
     }
@@ -462,9 +466,16 @@
   </div>
 
   {#if local && !fight}
-    <div class="move" class:none={budget <= 0}>
-      {data.movement.inFight ? "Fight · " : ""}Movement {budget}/{data.movement.speedFt} ft
-    </div>
+    {#if free}
+      <div class="move freebar">
+        <span>{sneak ? "Sneaking" : "Free to roam"}</span>
+        <button class="sneak" class:on={sneak} onclick={() => onSneak?.(!sneak)} title="Sneak: a Stealth roll against the Perception of hostile people who could see you">🤫 Sneak</button>
+      </div>
+    {:else}
+      <div class="move" class:none={budget <= 0}>
+        {data.movement.inFight ? "Fight · " : ""}Movement {budget}/{data.movement.speedFt} ft
+      </div>
+    {/if}
   {/if}
   {#if hud}{@render hud()}{/if}
 
@@ -496,6 +507,9 @@
   .sq { width: 2rem; height: 2rem; padding: 0; justify-content: center; background: rgba(18,12,8,0.85); font-size: 0.95rem; letter-spacing: 0; }
   .move { position: absolute; left: 24px; bottom: 10px; background: rgba(18,12,8,0.85); border: 1px solid var(--gold-dim); color: var(--gold); border-radius: 99px; padding: 0.2rem 0.7rem; font-size: 0.8rem; }
   .move.none { border-color: var(--line); color: var(--ink-faint); }
+  .freebar { display: flex; align-items: center; gap: 0.5rem; padding: 0.15rem 0.2rem 0.15rem 0.7rem; }
+  .sneak { padding: 0.1rem 0.55rem; font-size: 0.72rem; background: #2c2119; color: var(--ink-dim); border: 1px solid var(--line); border-radius: 99px; }
+  .sneak.on { background: #3a2e52; color: #e3d6ff; border-color: #8a78c0; }
   .painting { position: absolute; inset: 0; display: grid; place-items: center; color: var(--gold-dim); font-style: italic; background: rgba(13,9,7,0.6); }
   .msg-b { position: absolute; left: 50%; transform: translateX(-50%); bottom: var(--msg-bottom, 44px); z-index: 6; background: rgba(18,12,8,0.92); border: 1px solid var(--line); border-radius: 8px; padding: 0.35rem 0.7rem; font-size: 0.85rem; color: #f0b3a6; max-width: 90%; text-align: center; }
   .card { position: absolute; left: 50%; transform: translateX(-50%); bottom: var(--card-bottom, 10px); z-index: 6; width: min(380px, calc(100% - 20px)); background: rgba(24,17,12,0.96); border: 1px solid var(--gold-dim); border-radius: 12px; padding: 0.55rem 0.7rem; box-shadow: 0 8px 24px #000a; }

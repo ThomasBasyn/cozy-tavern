@@ -220,9 +220,9 @@ export async function campaignRoutes(app: FastifyInstance): Promise<void> {
 
   /** Play a turn. Server-Sent Events over POST: status, text, roll, hero, foes, location, done | error. */
   app.post<{ Params: { id: string } }>("/api/campaigns/:id/turn", async (req, reply) => {
-    const body = z.object({ kind: z.enum(["start", "player", "ooc"]), text: z.string().trim().max(2000).default("") }).safeParse(req.body);
+    const body = z.object({ kind: z.enum(["start", "player", "ooc", "event"]), text: z.string().trim().max(2000).default("") }).safeParse(req.body);
     if (!body.success) return reply.code(400).send({ error: "Invalid turn" });
-    if (body.data.kind !== "start" && !body.data.text) return reply.code(400).send({ error: "Say what you do." });
+    if ((body.data.kind === "player" || body.data.kind === "ooc") && !body.data.text) return reply.code(400).send({ error: "Say what you do." });
     const c = await own(req.params.id, req.user!.id);
     if (!c) return reply.code(404).send({ error: "Campaign not found" });
     if (isBusy(c.id)) return reply.code(409).send({ error: "The DM is still answering the previous turn." });

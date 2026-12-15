@@ -18,7 +18,7 @@
     refresh: number;
     onAction: (text: string) => void;
     /** run a fight request whose answer streams (enemy moves + the DM's narration) */
-    onStream: (url: string, body?: unknown) => Promise<void>;
+    onStream: (url: string, body?: unknown, status?: string) => Promise<void>;
     /** live fight updates while something streams */
     live?: { combat: CombatView | null; tokens: Token[] } | null;
     onCombat?: (c: CombatView | null) => void;
@@ -36,6 +36,8 @@
   let aimNote = $state("");
   let acting = $state(false);
   let confirmFight = $state<Token | null>(null);
+  let sneak = $state(false);
+  let spotted = $state("");
 
   const fight = $derived(data?.combat && data.combat.status === "active" && data.heroHere ? data.combat : null);
 
@@ -91,7 +93,7 @@
 
   async function move(to: { x: number; y: number }) {
     try {
-      const r = await api<{ path: { x: number; y: number }[]; usedFt: number; speedFt: number; explored: string; combat?: CombatView; ended?: boolean }>(`/api/campaigns/${campaignId}/board/move`, { method: "POST", json: to });
+      const r = await api<{ path: { x: number; y: number }[]; end?: { x: number; y: number }; usedFt: number; speedFt: number; explored: string; combat?: CombatView; ended?: boolean; spotted?: { names: string[] } | null }>(`/api/campaigns/${campaignId}/board/move`, { method: "POST", json: { ...to, sneak } });
       if (r.combat) {
         await load();
         if (r.ended) endTurn();
@@ -99,13 +101,20 @@
       }
       if (data) {
         const hero = data.tokens.find((t) => t.kind === "hero");
-        if (hero) { hero.x = to.x; hero.y = to.y; }
+        const end = r.end ?? to;
+        if (hero) { hero.x = end.x; hero.y = end.y; }
         data.movement.usedFt = r.usedFt;
         data.explored = r.explored;
         data = { ...data, tokens: [...data.tokens] };
       }
       // tokens that come into view: refresh quietly
       load();
+      // someone hostile saw you: you stop there and the DM reacts
+      if (r.spotted) {
+        spotted = `${r.spotted.names.join(" and ")} ${r.spotted.names.length > 1 ? "spot" : "spots"} you!`;
+        setTimeout(() => (spotted = ""), 6000);
+        onStream(`/api/campaigns/${campaignId}/turn`, { kind: "event" }, "Someone has seen you…").then(load);
+      }
       return null;
     } catch (e) { return (e as Error).message; }
   }
@@ -257,6 +266,8 @@
       {onTarget}
       onStartFight={(t) => (confirmFight = t)}
       onQuickAttack={quickAttack}
+      {sneak}
+      onSneak={(v) => (sneak = v)}
     >
       {#snippet hud()}
         {#if fight}
@@ -286,6 +297,7 @@
   {:else if none}
     <div class="state"><p>Begin the tale to see where you are.</p></div>
   {/if}
+  {#if spotted}<div class="spotted">👁 {spotted}</div>{/if}
   {#if error}<div class="err">{error} <button class="ghost tiny" onclick={() => { error = ""; load(); }}>✕</button></div>{/if}
 </div>
 
@@ -298,6 +310,8 @@
   .quill { font-size: 2rem; color: var(--gold); animation: write 1.4s ease-in-out infinite; }
   @keyframes write { 50% { transform: translate(6px, -3px) rotate(-8deg); } }
   .err { position: absolute; top: 100px; left: 50%; transform: translateX(-50%); z-index: 8; background: rgba(40,14,10,0.94); border: 1px solid #c4553f88; color: #f0b3a6; border-radius: 8px; padding: 0.35rem 0.7rem; font-size: 0.85rem; max-width: 90%; }
+  .spotted { position: absolute; top: 100px; left: 50%; transform: translateX(-50%); z-index: 8; background: rgba(60,20,12,0.95); border: 1px solid #e0704f; color: #ffd8c8; border-radius: 10px; padding: 0.4rem 0.9rem; font-family: var(--font-display); letter-spacing: 0.04em; box-shadow: 0 0 18px #e0704f55; animation: pop 0.25s ease-out; }
+  @keyframes pop { from { transform: translateX(-50%) scale(0.85); opacity: 0; } }
   .tiny { padding: 0.1rem 0.5rem; font-size: 0.65rem; margin-left: 0.4rem; }
   .confirm { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 9; width: min(360px, calc(100% - 24px)); background: rgba(24,17,12,0.98); border: 1px solid #c4553f; border-radius: 12px; padding: 0.8rem 0.9rem; box-shadow: 0 10px 30px #000c; }
   .confirm p { margin: 0 0 0.5rem; }

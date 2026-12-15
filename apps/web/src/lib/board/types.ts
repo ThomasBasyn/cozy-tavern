@@ -48,7 +48,8 @@ export interface BoardPayload {
   parent: { id: string; name: string } | null;
   canZoomOut: boolean;
   links: { id: string; name: string }[];
-  movement: { speedFt: number; usedFt: number; inFight: boolean };
+  /** free: outside fights you walk where you like */
+  movement: { speedFt: number; usedFt: number; inFight: boolean; free?: boolean };
   combat: CombatView | null;
   busy: boolean;
 }

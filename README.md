@@ -191,6 +191,14 @@ The map is always next to the story (on a phone: the **Map** button). Every plac
 - **Tap things:** a person (talk/attack), an exit (go through), a building (go there / look inside), a place on the region map (travel / zoom in). The action lands in your text box.
 - **How it's made:** the AI describes the place in shapes (rooms, buildings, roads, rivers, props), `packages/board` turns that into squares and repairs it (everything reachable, exits on walkable squares), with a fallback generator if the AI answer is unusable. The web app paints it per pixel: grass, dirt, cobbles, planks, flagstones, water with shorelines, roofs, trees and 60+ kinds of props, all original artwork in code.
 
+## Walking around freely
+
+Outside fights you can walk anywhere on the map, as far as you like. The DM stays quiet while you do.
+The DM only steps in when someone hostile to you (attitude -3 or lower) can see you on the way.
+"Can see" means within range, with a clear line of sight, and with enough light or darkvision.
+You stop on that square and the DM tells how they react. Each person only reacts once per visit to a place.
+Turn on **🤫 Sneak** to make a Stealth roll against their passive Perception.
+
 ## Fights on the board
 
 A fight is played on the map by the rules engine (`apps/server/src/game/combat/`), the DM only narrates.

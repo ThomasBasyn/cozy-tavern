@@ -96,7 +96,7 @@ export const campaigns = pgTable("campaigns", {
   /** Turn number of the last rolling-summary update. */
   summarizedTurns: integer("summarized_turns").notNull().default(0),
   /** Live scene state: the fight on the board (if any), foes for the DM, movement used this turn. */
-  scene: jsonb("scene").$type<{ foes: { id: string; name: string; monster?: string; ac: number; hp: number; hpMax: number; down: boolean }[]; movedFt?: number; encounter?: Encounter | null }>().notNull().default({ foes: [] }),
+  scene: jsonb("scene").$type<{ foes: { id: string; name: string; monster?: string; ac: number; hp: number; hpMax: number; down: boolean }[]; movedFt?: number; encounter?: Encounter | null; noticed?: string[]; noticedAt?: string | null; pendingEvent?: string | null }>().notNull().default({ foes: [] }),
   inGameTime: jsonb("in_game_time").$type<{ day: number; minute: number }>().notNull()
     .default({ day: 1, minute: 480 }),
   packId: uuid("pack_id").references(() => campaignPacks.id),

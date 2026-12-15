@@ -187,7 +187,7 @@ async function buildContext(play: NonNullable<Awaited<ReturnType<typeof loadPlay
         ...Object.entries(bd.exits).map(([k, v]) => `exit "${k}" ${ft(v)} ft`),
         ...Object.entries(bd.pois).map(([k, v]) => `${k} ${ft(v)} ft`),
       ];
-      boardBlock = `BOARD: the player moves the hero on a ${bd.scale} map (1 square = ${bd.ftPerTile} ft); hero at square (${hero.x},${hero.y}). Distances: ${near.join(", ") || "nothing notable"}. Respect this position; when the hero moves somewhere in the story, call move_hero.`;
+      boardBlock = `BOARD: the player moves the hero on a ${bd.scale} map (1 square = ${bd.ftPerTile} ft); hero at square (${hero.x},${hero.y}). Distances: ${near.join(", ") || "nothing notable"}. Respect this position; when the hero moves somewhere in the story, call move_hero. Outside fights the player also walks around the map freely by themselves: don't narrate those walks, only react when the map reports an event.`;
     }
   }
 
@@ -262,7 +262,8 @@ async function backLabel(to: string, from: string): Promise<string | null> {
 
 /* ------------------------------------------------------------ the turn */
 
-export interface TurnInput { kind: "start" | "player" | "ooc"; text: string }
+/** "event": something happened on the map (a hostile spotted the hero) and the DM reacts. */
+export interface TurnInput { kind: "start" | "player" | "ooc" | "event"; text: string }
 
 export async function playTurn(campaignId: string, userId: string, input: TurnInput, emit: Emit): Promise<void> {
   if (busy.has(campaignId)) throw new AiError("The DM is still answering the previous turn.", 409, "busy");
@@ -284,6 +285,13 @@ export async function playTurn(campaignId: string, userId: string, input: TurnIn
       if (!c.currentLocationId) await genesis(play, emit);
     }
 
+    // the map reported something (someone hostile spotted the hero): the DM reacts to that
+    if (input.kind === "event") {
+      const ev = c.scene?.pendingEvent;
+      if (!ev) throw new AiError("Nothing happened that the DM needs to react to.", 409, "no_event");
+      input = { kind: "event", text: ev };
+    }
+
     // a fight on the board (only where the hero is)
     let enc: Encounter | null = encounterOf(c);
     if (enc && enc.locationId !== c.currentLocationId) enc = null;
@@ -297,7 +305,9 @@ export async function playTurn(campaignId: string, userId: string, input: TurnIn
     const history = input.kind === "start" ? [] : await recentHistory(c.id);
     const playerText = input.kind === "start"
       ? "[The adventure begins. Set the opening scene from the OPENING SITUATION in the world notes and the canon location. Introduce the hero in that place, give a reason to act, and end at a moment of choice.]"
-      : input.text;
+      : input.kind === "event"
+        ? `[MAP EVENT, not the player's words: ${input.text} React as the DM in 30-90 words: how they notice the hero and what they do right now, true to who they are (call out, raise the alarm, follow, come closer, or attack, and then call add_foes). Don't move the hero and don't decide for them. End at a moment the player can respond.]`
+        : input.text;
 
     const messages: ChatMessage[] = [
       { role: "system", content: ctxData.system },
@@ -497,7 +507,14 @@ Narrate how the fight breaks out and exactly these results (no other hits, misse
     const minute = c.inGameTime.minute + (finish.minutes_passed ?? 0);
     await db.update(campaigns).set({
       currentLocationId: locationId, lastPlayedAt: new Date(),
-      ...(fight ? {} : { scene: { foes: foes.some((f) => !f.down) ? foes : [] } }),
+      ...(fight ? {} : {
+        scene: {
+          foes: foes.some((f) => !f.down) ? foes : [],
+          // who already spotted the hero here (forgotten when the hero goes somewhere else)
+          noticed: locationId === c.scene?.noticedAt ? c.scene?.noticed ?? [] : [], noticedAt: locationId === c.scene?.noticedAt ? locationId : null,
+          pendingEvent: null,
+        },
+      }),
       inGameTime: { day: c.inGameTime.day + Math.floor(minute / 1440), minute: minute % 1440 },
     }).where(eq(campaigns.id, c.id));
     if (fight) {

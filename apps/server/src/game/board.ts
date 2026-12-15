@@ -240,9 +240,14 @@ export function exploreFrom(board: Board, state: BoardState, from: Spot, senses:
 
 /* ------------------------------------------------------------- movement */
 
-export const moveSchema = z.object({ x: z.number().int().min(0).max(200), y: z.number().int().min(0).max(200) });
+export const moveSchema = z.object({ x: z.number().int().min(0).max(200), y: z.number().int().min(0).max(200), sneak: z.boolean().optional() });
 
-export async function moveHero(campaignId: string, locId: string, to: Spot, budgetFt: number, senses: Senses) {
+/**
+ * Move the hero on their current map. `budgetFt` limits it (old-style fights without a map
+ * fight); outside fights it's unlimited. `watch` decides where the walk stops (someone hostile
+ * spotting the hero on the way).
+ */
+export async function moveHero(campaignId: string, locId: string, to: Spot, budgetFt: number, senses: Senses, watch?: (board: Board, path: Spot[], tokens: Record<string, Spot>) => Promise<{ stop: Spot | null; steps: number }>) {
   const b = await boardFor(locId);
   if (!b) return { error: "The map is still being drawn." } as const;
   const { board } = b;
@@ -251,12 +256,18 @@ export async function moveHero(campaignId: string, locId: string, to: Spot, budg
   const from = b.state.tokens.hero ?? board.spawn;
   const occupied = new Set(Object.entries(b.state.tokens).filter(([k]) => k !== "hero").map(([, s]) => idx(board, s.x, s.y)));
   const route = pathTo(board, from, to, budgetFt, occupied);
-  if (!route) return { error: budgetFt <= 0 ? "You've used all your movement this turn." : "You can't get there with the movement you have left." } as const;
-  let state: BoardState = { ...b.state, tokens: { ...b.state.tokens, hero: to } };
-  state = exploreFrom(board, state, to, senses).state;
+  if (!route) return { error: budgetFt <= 0 ? "You've used all your movement this turn." : budgetFt < 10_000 ? "You can't get there with the movement you have left." : "You can't get there from here." } as const;
+  let path = route.path;
+  let end: Spot = { x: to.x, y: to.y };
+  if (watch) {
+    const w = await watch(board, path, b.state.tokens);
+    if (w.stop) { end = w.stop; path = path.slice(0, w.steps); }
+  }
+  let state: BoardState = { ...b.state, tokens: { ...b.state.tokens, hero: end } };
+  for (const s of path) state = exploreFrom(board, state, s, senses).state;
   await saveState(b.id, state);
   void campaignId;
-  return { path: route.path, costFt: route.costFt, state } as const;
+  return { path, costFt: route.costFt, end, state } as const;
 }
 
 /* -------------------------------------------------------------- zoom out */

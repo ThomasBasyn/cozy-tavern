@@ -17,6 +17,8 @@ import { loadPlay, tryLock, unlock } from "../game/turn.js";
 import { combatView, encounterOf, fightEnv, refreshHero, saveFight, tokensOf } from "../game/combat/service.js";
 import { heroAct, syncHeroOut, up } from "../game/combat/engine.js";
 import { assetUrl } from "./art.js";
+import { noticeEvent, walkWatched, watchersOn } from "../game/notice.js";
+import type { RollEvent } from "../game/dm-tools.js";
 
 const uuid = z.string().uuid();
 const zooming = new Map<string, Promise<string | null>>();
@@ -126,7 +128,9 @@ export async function boardRoutes(app: FastifyInstance): Promise<void> {
       links,
       movement: combat
         ? { speedFt: combat.budget.speedFt, usedFt: combat.budget.movedFt, inFight: true }
-        : { speedFt: sheet.speed, usedFt: c.scene?.movedFt ?? 0, inFight: (c.scene?.foes ?? []).some((f) => !f.down) },
+        : (c.scene?.foes ?? []).some((f) => !f.down)
+          ? { speedFt: sheet.speed, usedFt: c.scene?.movedFt ?? 0, inFight: true }
+          : { speedFt: sheet.speed, usedFt: 0, inFight: false, free: true },
       combat,
       busy: isBusy(c.id),
     };
@@ -185,11 +189,38 @@ export async function boardRoutes(app: FastifyInstance): Promise<void> {
         };
       } finally { unlock(p.c.id); }
     }
-    const used = p.c.scene?.movedFt ?? 0;
-    const budget = Math.max(0, p.sheet.speed - used);
-    const r = await moveHero(p.c.id, p.c.currentLocationId, body.data, budget, sensesOf(p.sheet, p.state));
+    // outside fights you walk where you like; only people hostile to you can stop you
+    const legacyFight = (p.c.scene?.foes ?? []).some((f) => !f.down);
+    const used = legacyFight ? p.c.scene?.movedFt ?? 0 : 0;
+    const budget = legacyFight ? Math.max(0, p.sheet.speed - used) : 100_000;
+    const locId = p.c.currentLocationId;
+    const scene = p.c.scene ?? { foes: [] };
+    const noticed = scene.noticedAt === locId ? scene.noticed ?? [] : [];
+    const senses = sensesOf(p.sheet, p.state);
+    const sneak = !!body.data.sneak;
+    let spotted: { names: string[]; ids: string[]; roll: RollEvent | null } | null = null;
+    const r = await moveHero(p.c.id, locId, body.data, budget, senses, legacyFight ? undefined : async (board, path, tokens) => {
+      const watchers = await watchersOn(p.c.id, locId, tokens, noticed);
+      if (!watchers.length) return { stop: null, steps: path.length };
+      const stealthMod = p.sheet.skills.find((k) => k.index === "stealth")?.mod ?? 0;
+      const w = walkWatched(board, path, watchers, { sneak, stealthMod, heroLightFt: senses.carriedLightFt });
+      if (w.seenBy.length) spotted = { names: w.seenBy.map((x) => x.name), ids: w.seenBy.map((x) => x.id), roll: w.stealth?.roll ?? null };
+      return { stop: w.seenBy.length ? w.stop : null, steps: w.steps };
+    });
     if ("error" in r) return reply.code(400).send({ error: r.error });
-    await db.update(campaigns).set({ scene: { ...(p.c.scene ?? { foes: [] }), movedFt: used + r.costFt } }).where(eq(campaigns.id, p.c.id));
-    return { ok: true, path: r.path, usedFt: used + r.costFt, speedFt: p.sheet.speed, explored: r.state.explored };
+    const seen = spotted as { names: string[]; ids: string[]; roll: RollEvent | null } | null;
+    const [loc] = await db.select({ name: locations.name }).from(locations).where(eq(locations.id, locId));
+    await db.update(campaigns).set({
+      scene: {
+        ...scene, movedFt: used + (legacyFight ? r.costFt : 0),
+        noticed: seen ? [...noticed, ...seen.ids] : noticed, noticedAt: locId,
+        pendingEvent: seen ? noticeEvent(seen.names, p.build.name, loc?.name ?? "this place", sneak) : scene.pendingEvent ?? null,
+      },
+    }).where(eq(campaigns.id, p.c.id));
+    return {
+      ok: true, path: r.path, end: r.end, usedFt: used + (legacyFight ? r.costFt : 0), speedFt: p.sheet.speed, explored: r.state.explored,
+      // someone hostile saw you: the DM reacts (the client asks for that turn)
+      spotted: seen ? { names: seen.names, roll: seen.roll } : null,
+    };
   });
 }
