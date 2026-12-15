@@ -8,11 +8,11 @@ import fs from "node:fs/promises";
 import { z } from "zod";
 import { and, eq } from "drizzle-orm";
 import { db } from "../db/client.js";
-import { campaigns, characters, locations, npcs, turns } from "../db/schema.js";
+import { campaigns, characters, dmPersonas, locations, npcs, turns } from "../db/schema.js";
 import { requireAuth } from "../lib/auth.js";
 import { AiError } from "../ai/openrouter.js";
 import { assetFile, saveImage } from "../ai/images.js";
-import { paintHero, paintMoment, paintNpc, paintPlace } from "../game/art.js";
+import { paintHero, paintMoment, paintNpc, paintPersona, paintPlace } from "../game/art.js";
 
 const uuid = z.string().uuid();
 export const assetUrl = (id: string | null | undefined) => (id ? `/api/assets/${id}` : null);
@@ -70,6 +70,14 @@ export async function artRoutes(app: FastifyInstance): Promise<void> {
       await db.update(characters).set({ portraitAssetId: id, updatedAt: new Date() }).where(eq(characters.id, h.id));
       return { portrait: assetUrl(id) };
     } catch (e) { return fail(reply, e); }
+  });
+
+  /** Paint the DM's portrait (again). */
+  app.post<{ Params: { id: string } }>("/api/personas/:id/portrait", async (req, reply) => {
+    if (!uuid.safeParse(req.params.id).success) return reply.code(404).send({ error: "Not found" });
+    const [p] = await db.select({ id: dmPersonas.id }).from(dmPersonas).where(eq(dmPersonas.id, req.params.id));
+    if (!p) return reply.code(404).send({ error: "Not found" });
+    try { return { portrait: assetUrl(await paintPersona(p.id, { force: true })) }; } catch (e) { return fail(reply, e); }
   });
 
   /** Paint a person of the story (again). */

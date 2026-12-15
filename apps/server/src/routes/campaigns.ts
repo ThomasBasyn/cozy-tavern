@@ -70,7 +70,7 @@ export async function campaignRoutes(app: FastifyInstance): Promise<void> {
       .where(and(eq(characters.ownerUserId, req.user!.id), eq(characters.kind, "hero"), eq(characters.archived, false)))
       .orderBy(desc(characters.updatedAt));
     return {
-      personas: personas.map((p) => ({ id: p.id, name: p.name, style: p.stylePrompt })),
+      personas: personas.map((p) => ({ id: p.id, name: p.name, style: p.stylePrompt, portrait: assetUrl(p.portraitAssetId) })),
       heroes: heroes.map((h) => {
         const s = h.state as unknown as HeroState;
         return { id: h.id, name: h.name, summary: h.summary, className: h.className, busy: !!s.campaignId, dead: !!s.dead, portrait: assetUrl(h.portraitAssetId) };
@@ -163,7 +163,7 @@ export async function campaignRoutes(app: FastifyInstance): Promise<void> {
     return {
       id: c.id, name: c.name, status: c.status, settingPrompt: c.settingPrompt, tone: c.tone ?? "", contentRating: c.contentRating,
       xpMode: c.xpMode, session: c.currentSessionNo, inGameTime: c.inGameTime, started: !!started, busy: isBusy(c.id),
-      persona: persona ? { id: persona.id, name: persona.name } : null,
+      persona: persona ? { id: persona.id, name: persona.name, portrait: assetUrl(persona.portraitAssetId), portraitPending: isPainting(`dm:${persona.id}`) } : null,
       costUsd: cost[c.id] ?? 0,
       hero: hero && build && state ? { id: hero.id, name: build.name, build, state, sheet: deriveHeroSheet(build, state), levelUp: levelUpStatus(build, state, c.xpMode as "xp" | "milestone"), portrait: assetUrl(hero.portraitAssetId), portraitPending: isPainting(`hero:${hero.id}`) } : null,
       location: canon ? {

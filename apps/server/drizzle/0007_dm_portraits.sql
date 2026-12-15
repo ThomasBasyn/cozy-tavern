@@ -1,0 +1,1 @@
+ALTER TABLE "dm_personas" ADD COLUMN "portrait_asset_id" uuid;

@@ -49,7 +49,7 @@ Return ONE JSON object:
   "ambience" (one line: mood, typical sounds),
   "pointsOfInterest": [{ "name", "description" }] (2-5),
   "exits": [{ "label" (e.g. "Oak door to the street"), "direction", "kind" (door, path, stairs, road, tunnel, portal), "hidden": false }] (1-5),
-  "npcs": [{ "name", "role", "appearance", "personality", "attitude" (-5..5), "gender" ("male"|"female"), "age" ("young"|"adult"|"old"), "timbre" ("deep"|"warm"|"bright"|"rough"|"soft") }] (0-4, only people who are plausibly here now),
+  "npcs": [{ "name", "role", "appearance" (one sentence that starts with who they are, e.g. "A stout old woman with…", "A wiry young man in…"), "personality", "attitude" (-5..5), "gender" ("male"|"female"), "age" ("young"|"adult"|"old"), "timbre" ("deep"|"warm"|"bright"|"rough"|"soft") }] (0-4, only people who are plausibly here now),
   "secrets": [ "facts the DM knows but the player doesn't yet" ] (0-2) }
 Stay consistent with the world notes and the way the player arrived. No modern objects. JSON only.`;
 
@@ -117,7 +117,7 @@ export async function createLocation(campaignId: string, spec: LocationSpec, ses
     met.push(row!.id);
   }
   // portraits and a picture of the place, in the background (as the settings allow)
-  void autoPaint({ place: id, npcs: met });
+  void autoPaint({ campaignId, place: id, npcs: met });
   for (const s of spec.secrets) {
     await db.insert(facts).values({ campaignId, kind: "secret", text: `${spec.name}: ${s}`, subjectRefs: [{ type: "location", id }] });
   }

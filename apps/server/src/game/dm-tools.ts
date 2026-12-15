@@ -83,7 +83,7 @@ export const DM_TOOLS: ToolDef[] = [
       target: { type: "string", enum: ["location", "exit", "npc"] }, name: { type: "string", description: "Exit label or NPC name; omit for the current location." },
       change: { type: "string" }, reason: { type: "string" } }, required: ["target", "change", "reason"], additionalProperties: false } },
     new_npcs: { type: "array", items: { type: "object", properties: {
-      name: { type: "string" }, role: { type: "string" }, appearance: { type: "string" }, personality: { type: "string" }, attitude: { type: "integer" },
+      name: { type: "string" }, role: { type: "string" }, appearance: { type: "string", description: "One sentence that starts with who they are: 'A stout old woman with…', 'A wiry young man in…'." }, personality: { type: "string" }, attitude: { type: "integer" },
       voice: { type: "object", description: "How they sound (used to give them their own voice).", properties: {
         gender: { type: "string", enum: ["male", "female"] }, age: { type: "string", enum: ["young", "adult", "old"] },
         accent: { type: "string", enum: ["american", "british"] }, timbre: { type: "string", enum: ["deep", "warm", "bright", "rough", "soft"] } },

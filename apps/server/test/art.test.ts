@@ -25,9 +25,11 @@ describe("pictures", () => {
     b.appearance = { ...b.appearance, hair: "black, tied back", eyes: "grey", distinguishing: "a burn scar on his left cheek", attire: "a worn blue cloak" };
     const look = heroLook(b);
     expect(look).toMatch(/Toma Vane/);
-    expect(look).toMatch(/Fighter/);
+    expect(look).toMatch(/a human man, a Fighter/);
     expect(look).toMatch(/black, tied back hair/);
     expect(look).toMatch(/burn scar/);
     expect(look).toMatch(/wearing a worn blue cloak/);
+    expect(heroLook({ ...b, pronouns: "she/her" })).toMatch(/a human woman/);
+    expect(heroLook({ ...b, pronouns: "they/them" })).toMatch(/a human adventurer/);
   });
 });

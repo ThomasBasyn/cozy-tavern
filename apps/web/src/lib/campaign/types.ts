@@ -19,7 +19,7 @@ export interface Exit { label: string; direction: string | null; kind: string | 
 export interface CampaignView {
   id: string; name: string; status: "active" | "paused" | "finished"; settingPrompt: string; tone: string; contentRating: string;
   xpMode: string; session: number; inGameTime: { day: number; minute: number }; started: boolean; busy: boolean;
-  persona: { id: string; name: string } | null; costUsd: number;
+  persona: { id: string; name: string; portrait: string | null; portraitPending: boolean } | null; costUsd: number;
   hero: null | {
     id: string; name: string;
     levelUp: { canLevel: boolean; nextLevel: number; reason: string; xp: number; xpNext: number | null; pending: number };

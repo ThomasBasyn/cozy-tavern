@@ -65,6 +65,7 @@ export const dmPersonas = pgTable("dm_personas", {
   stylePrompt: text("style_prompt").notNull(),
   ttsVoiceId: text("tts_voice_id"),
   isBuiltin: boolean("is_builtin").notNull().default(false),
+  portraitAssetId: uuid("portrait_asset_id"),
   ...timestamps,
 });
 

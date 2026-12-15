@@ -27,7 +27,7 @@ import { canonText, createLocation, findLocationByName, generateLocation, linkPl
 import { addToFight, combatView, encounterOf, finishFight, portraitsOf, refreshHero, resolveDying, saveFight, tokensOf } from "./combat/service.js";
 import { advance, all, current, say, syncHeroOut, up, type Env } from "./combat/engine.js";
 import type { Encounter } from "./combat/types.js";
-import { autoPaint, turnsSinceMoment } from "./art.js";
+import { autoPaint, facesBusy, facesReady, turnsSinceMoment } from "./art.js";
 
 /** Tools the DM can't use while a fight runs on the board (the board does these). */
 const FIGHT_LOCKED = new Set(["hero_attack", "enemy_attack", "damage_foe", "cast_spell", "death_save", "move_hero", "enter_location"]);
@@ -510,17 +510,20 @@ Narrate how the fight breaks out and exactly these results (no other hits, misse
       syncTokens(c.id, locationId, { arrivedVia, foes }).catch((e) => console.warn("token sync failed:", (e as Error).message));
     }
 
+    // pictures: the hero's and the DM's portraits once, a big moment when the DM marked one.
+    // New faces are ready before the turn is shown (portraits of people met in this turn).
+    const illustrate = finish.illustrate?.trim();
+    const moment = illustrate && (await turnsSinceMoment(c.id)) >= 6 ? { campaignId: c.id, turnId: applied.dmTurnId, hint: illustrate } : undefined;
+    await autoPaint({ campaignId: c.id, hero: play.hero.id, persona: c.dmPersonaId, moment });
+    if (facesBusy(c.id)) {
+      emit("status", { text: "Painting new faces…" });
+      await facesReady(c.id);
+    }
+
     emit("done", {
       turnId: applied.dmTurnId, playerTurnId: applied.playerTurnId, mood: finish.mood, locationId, changes,
       hero: { hp: play.state.hp, tempHp: play.state.tempHp, dead: !!play.state.dead, coinsCp: play.state.coinsCp, xp: play.state.xp ?? 0 },
     });
-
-    // pictures: the hero's portrait once, and a big moment when the DM marked one
-    const illustrate = finish.illustrate?.trim();
-    void (async () => {
-      const moment = illustrate && (await turnsSinceMoment(c.id)) >= 6 ? { campaignId: c.id, turnId: applied.dmTurnId, hint: illustrate } : undefined;
-      await autoPaint({ hero: play.hero.id, moment });
-    })().catch(() => 0);
 
     // memory upkeep after the reply is complete (doesn't block the player)
     maybeSummarize(c.id).catch((e) => console.error("summary failed:", (e as Error).message))
@@ -602,7 +605,7 @@ async function applyFinish(play: NonNullable<Awaited<ReturnType<typeof loadPlay>
       campaignId: c.id, name: n.name.slice(0, 80), appearance: n.appearance.slice(0, 600), personality: `${n.role ? n.role + ". " : ""}${n.personality}`.slice(0, 600),
       attitude: Math.max(-5, Math.min(5, n.attitude ?? 0)), homeLocationId: locationId, currentLocationId: locationId, voiceId: formatSpec(voice),
     }).returning({ id: npcs.id });
-    void autoPaint({ npcs: [row!.id] });
+    void autoPaint({ campaignId: c.id, npcs: [row!.id] });
     lines.push(`Met ${n.name}`);
   }
 

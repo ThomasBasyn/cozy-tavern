@@ -3,9 +3,10 @@
   import { page } from "$app/state";
   import { api } from "#lib/api.ts";
   import Emblem from "#lib/hero/Emblem.svelte";
+  import Avatar from "#lib/campaign/Avatar.svelte";
 
   interface Opts {
-    personas: { id: string; name: string; style: string }[];
+    personas: { id: string; name: string; style: string; portrait?: string | null }[];
     heroes: { id: string; name: string; summary: string; className: string; busy: boolean; dead: boolean; portrait?: string | null }[];
   }
   let opts = $state<Opts | null>(null);
@@ -119,7 +120,10 @@
     <span class="label">Dungeon Master</span>
     <div class="personas">
       {#each opts.personas as p (p.id)}
-        <button class="opt" class:sel={personaId === p.id} onclick={() => (personaId = p.id)}><strong>{p.name}</strong><small>{p.style}</small></button>
+        <button class="opt persona" class:sel={personaId === p.id} onclick={() => (personaId = p.id)}>
+          <Avatar name={p.name} portrait={p.portrait} kind="dm" size={52} />
+          <span><strong>{p.name}</strong><small>{p.style}</small></span>
+        </button>
       {/each}
     </div>
     <p class="faint small">Every DM is fair but strict and follows the same rules; the personality only changes the storytelling style.</p>
@@ -158,6 +162,8 @@
   .sel { border-color: var(--gold); box-shadow: 0 0 0 2px #d8b46a33; background: #2c2119; }
   .opts3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.6rem; }
   .opts2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0.6rem; }
+  .opt.persona { display: flex; gap: 0.7rem; align-items: flex-start; text-align: left; }
+  .opt.persona span { display: flex; flex-direction: column; gap: 0.2rem; }
   .personas { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 0.6rem; }
   @media (max-width: 640px) { .opts3, .opts2 { grid-template-columns: 1fr; } }
   .ideas { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; margin-top: 0.5rem; }

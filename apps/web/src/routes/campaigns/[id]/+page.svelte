@@ -150,7 +150,7 @@
     finally { painting = { ...painting, [t.id]: false }; }
   }
   // pictures painted in the background (portraits, places, big moments): look again until they're there
-  const waiting = $derived(!!c && (turns.some((t) => t.imagePending) || !!c.location?.imagePending || !!c.hero?.portraitPending || !!c.location?.npcs.some((n) => n.portraitPending)));
+  const waiting = $derived(!!c && (turns.some((t) => t.imagePending) || !!c.location?.imagePending || !!c.hero?.portraitPending || !!c.persona?.portraitPending || !!c.location?.npcs.some((n) => n.portraitPending)));
   $effect(() => {
     if (!waiting || live) return;
     const timer = setInterval(() => { if (!live) { loadTurns(); loadCampaign(); boardTick++; } }, 5000);
@@ -253,7 +253,7 @@
                 {#each t.blocks as b, bi (bi)}
                   <div class="line" class:npc={!!b.speaker || b.unknown} class:speaking={speaking(t, b)}>
                     <div class="who">
-                      <Avatar name={b.speaker?.name ?? (b.unknown ? "Someone" : "DM")} portrait={b.speaker?.portrait} kind={b.speaker ? "npc" : b.unknown ? "unknown" : "dm"} />
+                      <Avatar name={b.speaker?.name ?? (b.unknown ? "Someone" : "DM")} portrait={b.speaker ? b.speaker.portrait : b.unknown ? null : c.persona?.portrait} kind={b.speaker ? "npc" : b.unknown ? "unknown" : "dm"} />
                       <small>{b.speaker?.name ?? (b.unknown ? "Someone" : "DM")}</small>
                     </div>
                     <p class="said">{#each b.parts as part, pi (pi)}{#if part.kind === "q"}<span class="q">“{@html inline(part.text)}”</span>{:else}<span class="n">{@html inline(part.text)}</span>{/if}{/each}</p>
@@ -271,7 +271,7 @@
           <article class="dm live" class:oocl={live.kind === "ooc"}>
             {#if live.rolls.length}<div class="rolls">{#each live.rolls as r (r.id)}<RollCard roll={r} />{/each}</div>{/if}
             <div class="line">
-              <div class="who"><Avatar name="DM" kind="dm" /><small>DM</small></div>
+              <div class="who"><Avatar name="DM" kind="dm" portrait={c.persona?.portrait} /><small>DM</small></div>
               <div class="said">
                 {#each prose(live.text) as p, i (i)}<p>{@html p}</p>{/each}
                 {#if live.status || !live.text}<p class="status"><span class="dots"><i></i><i></i><i></i></span> {live.status || (live.rolls.length ? "The dice settle…" : "The DM considers…")}</p>{/if}

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Avatar from "./Avatar.svelte";
+  import { showImage } from "#lib/art/lightbox.svelte.ts";
   import { goto } from "$app/navigation";
   import { api, usd } from "#lib/api.ts";
   import type { CampaignView } from "./types.ts";
@@ -29,6 +31,18 @@
     const rules = rulesText.split("\n").map((r) => r.trim()).filter(Boolean).slice(0, 20);
     try { await api(`/api/campaigns/${c.id}/house-rules`, { method: "PUT", json: { rules } }); editingRules = false; await reload(); say("ok", "House rules saved."); }
     catch (e) { say("error", (e as Error).message); }
+  }
+
+  let paintingDm = $state(false);
+  async function paintDm() {
+    if (!c.persona) return;
+    if (c.persona.portrait && !confirm("Paint a new portrait of the DM? It's used in every campaign with this DM.")) return;
+    paintingDm = true; msg = null;
+    try {
+      const r = await api<{ portrait: string }>(`/api/personas/${c.persona.id}/portrait`, { method: "POST" });
+      c.persona.portrait = r.portrait;
+    } catch (e) { msg = { kind: "error", text: (e as Error).message }; }
+    finally { paintingDm = false; }
   }
 
   async function update(patch: Record<string, unknown>, okText = "Saved.") {
@@ -77,9 +91,18 @@
 {/if}
 
 <h4>Dungeon Master</h4>
-<select value={c.persona?.id ?? ""} onchange={(e) => update({ personaId: (e.currentTarget as HTMLSelectElement).value || null }, "DM style changed.")}>
-  {#each personas as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
-</select>
+<div class="dm">
+  <button class="face" onclick={() => c.persona?.portrait && showImage(c.persona.portrait, c.persona.name)} disabled={!c.persona?.portrait}>
+    <Avatar name="DM" kind="dm" portrait={c.persona?.portrait} size={56} />
+    {#if paintingDm || c.persona?.portraitPending}<span class="brush">🖌</span>{/if}
+  </button>
+  <div class="dmside">
+    <select value={c.persona?.id ?? ""} onchange={(e) => update({ personaId: (e.currentTarget as HTMLSelectElement).value || null }, "DM style changed.")}>
+      {#each personas as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
+    </select>
+    {#if c.persona}<button class="ghost tiny" disabled={paintingDm} onclick={paintDm}>{paintingDm ? "Painting…" : c.persona.portrait ? "🎨 Repaint the DM" : "🎨 Paint the DM"}</button>{/if}
+  </div>
+</div>
 <label for="rating">Content</label>
 <select id="rating" value={c.contentRating} onchange={(e) => update({ contentRating: (e.currentTarget as HTMLSelectElement).value }, "Content rating changed.")}>
   <option value="cozy">Cozy</option><option value="standard">Standard</option><option value="mature">Mature</option>
@@ -131,4 +154,9 @@
   .modal { max-width: 440px; width: 100%; }
   .word { color: var(--red); font-family: var(--font-mono); }
   .danger.solid:not(:disabled) { background: var(--red); color: #fff; }
+  .dm { display: flex; gap: 0.7rem; align-items: center; }
+  .dmside { flex: 1; display: flex; flex-direction: column; gap: 0.3rem; align-items: flex-start; }
+  .face { position: relative; padding: 0; border: 0; background: none; border-radius: 50%; cursor: zoom-in; }
+  .face:disabled { cursor: default; opacity: 1; }
+  .brush { position: absolute; inset: 0; display: grid; place-items: center; background: #0008; border-radius: 50%; }
 </style>
