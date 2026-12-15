@@ -11,6 +11,7 @@ import { AiError } from "../ai/openrouter.js";
 import { buildSchema } from "../game/character.js";
 import { deriveHeroSheet, type HeroState } from "../game/hero.js";
 import { locationCanon } from "../game/world.js";
+import { ancestry } from "../game/board.js";
 import { endSession, isBusy, playTurn } from "../game/turn.js";
 import { assetUrl } from "./art.js";
 import { isPainting } from "../game/art.js";
@@ -155,7 +156,13 @@ export async function campaignRoutes(app: FastifyInstance): Promise<void> {
     const fs = await db.select().from(facts).where(and(eq(facts.campaignId, c.id), ne(facts.kind, "secret"))).orderBy(desc(facts.createdAt)).limit(40);
     const journal = await db.select().from(journalEntries).where(eq(journalEntries.campaignId, c.id)).orderBy(desc(journalEntries.createdAt)).limit(40);
     const metNpcs = await db.select().from(npcs).where(eq(npcs.campaignId, c.id)).orderBy(desc(npcs.updatedAt)).limit(60);
-    const places = await db.select({ id: locations.id, name: locations.name, kind: locations.kind }).from(locations).where(eq(locations.campaignId, c.id)).orderBy(asc(locations.createdAt));
+    const placeRows = await db.select({ id: locations.id, name: locations.name, kind: locations.kind, baseData: locations.baseData }).from(locations).where(eq(locations.campaignId, c.id)).orderBy(asc(locations.createdAt));
+    const places = placeRows.map((p) => {
+      const b = p.baseData as { stub?: boolean; where?: string; rumour?: string; scale?: string };
+      return { id: p.id, name: p.name, kind: p.kind, heardOf: b.stub === true, where: b.where ?? "", rumour: b.rumour ?? "", big: b.scale === "region" || b.scale === "world" };
+    });
+    const placeName = new Map(places.map((p) => [p.id, p.name]));
+    const around = c.currentLocationId ? (await ancestry(c.currentLocationId)).map((l) => l.id) : [];
     const rules = await db.select().from(houseRules).where(eq(houseRules.campaignId, c.id)).orderBy(asc(houseRules.sortOrder));
     const steer = await db.select().from(steeringNotes).where(and(eq(steeringNotes.campaignId, c.id), eq(steeringNotes.active, true))).orderBy(asc(steeringNotes.createdAt));
     const [started] = await db.select({ id: turns.id }).from(turns).where(eq(turns.campaignId, c.id)).limit(1);
@@ -172,11 +179,16 @@ export async function campaignRoutes(app: FastifyInstance): Promise<void> {
         changes: canon.changes, image: assetUrl(canon.imageAssetId), imagePending: isPainting(`place:${canon.id}`),
       } : null,
       foes: (c.scene?.foes ?? []).filter((f) => !f.down),
-      quests: qs.map((q) => ({ id: q.id, title: q.title, description: q.description, status: q.status, current: q.isCurrentObjective })),
+      quests: qs.map((q) => ({
+        id: q.id, title: q.title, description: q.description, status: q.status, current: q.isCurrentObjective,
+        giver: q.giver ?? null, reward: q.reward ?? null, placeId: q.locationId ?? null, place: q.locationId ? placeName.get(q.locationId) ?? null : null,
+      })),
       facts: fs.map((f) => ({ id: f.id, kind: f.kind, text: f.text })),
       journal: journal.map((j) => ({ id: j.id, kind: j.kind, session: j.sessionNo, text: j.text, at: j.createdAt })),
       npcs: metNpcs.map((n) => ({ id: n.id, name: n.name, appearance: n.appearance, attitude: n.attitude, alive: n.alive, companion: n.isCompanion, here: n.currentLocationId === c.currentLocationId, voice: n.voiceId, portrait: assetUrl(n.portraitAssetId) })),
       places,
+      /** the place the hero is in and everything around it (building -> town -> region) */
+      around,
       houseRules: rules.map((r) => ({ id: r.id, text: r.text, active: r.active })),
       steering: steer.map((s) => ({ id: s.id, text: s.text })),
     };

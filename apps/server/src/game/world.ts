@@ -109,6 +109,12 @@ export async function createLocation(campaignId: string, spec: LocationSpec, ses
       else await db.insert(locationConnections).values({ campaignId, fromLocationId: id, toLocationId: from.locationId, label: `Back to ${origin?.name ?? "where you came from"}`, kind: "path" });
     }
   }
+  await addPeopleAndSecrets(campaignId, id, spec);
+  return id;
+}
+
+/** The people, secrets and pictures of a place (new, or a place that was only heard of until now). */
+export async function addPeopleAndSecrets(campaignId: string, id: string, spec: LocationSpec): Promise<string[]> {
   const met: string[] = [];
   for (const n of spec.npcs) {
     const guessed = guessTraits(`${n.role} ${n.appearance} ${n.personality}`);
@@ -121,12 +127,12 @@ export async function createLocation(campaignId: string, spec: LocationSpec, ses
   for (const s of spec.secrets) {
     await db.insert(facts).values({ campaignId, kind: "secret", text: `${spec.name}: ${s}`, subjectRefs: [{ type: "location", id }] });
   }
-  return id;
+  return met;
 }
 
-const OPP: Record<string, string> = { north: "south", south: "north", east: "west", west: "east", up: "down", down: "up", in: "out", out: "in",
+export const OPP: Record<string, string> = { north: "south", south: "north", east: "west", west: "east", up: "down", down: "up", in: "out", out: "in",
   northeast: "southwest", southwest: "northeast", northwest: "southeast", southeast: "northwest" };
-function opposite(direction: string): string | undefined {
+export function opposite(direction: string): string | undefined {
   return OPP[direction.trim().toLowerCase().replace(/[^a-z]/g, "")];
 }
 

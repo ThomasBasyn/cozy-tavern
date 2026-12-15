@@ -386,9 +386,14 @@ export const quests = pgTable("quests", {
   campaignId: uuid("campaign_id").notNull().references(() => campaigns.id, { onDelete: "cascade" }),
   title: text("title").notNull(),
   description: text("description").notNull().default(""),
-  status: text("status").$type<"active" | "completed" | "failed" | "abandoned">().notNull().default("active"),
+  /** "available": a side job the hero can take somewhere in the world (not accepted yet) */
+  status: text("status").$type<"available" | "active" | "completed" | "failed" | "abandoned">().notNull().default("active"),
   isCurrentObjective: boolean("is_current_objective").notNull().default(false),
   giverNpcId: uuid("giver_npc_id").references(() => npcs.id),
+  /** side jobs: where the job is offered, who offers it, what it pays */
+  locationId: uuid("location_id").references(() => locations.id, { onDelete: "set null" }),
+  giver: text("giver"),
+  reward: text("reward"),
   ...timestamps,
 });
 

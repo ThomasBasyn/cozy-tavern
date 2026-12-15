@@ -191,6 +191,18 @@ The map is always next to the story (on a phone: the **Map** button). Every plac
 - **Tap things:** a person (talk/attack), an exit (go through), a building (go there / look inside), a place on the region map (travel / zoom in). The action lands in your text box.
 - **How it's made:** the AI describes the place in shapes (rooms, buildings, roads, rivers, props), `packages/board` turns that into squares and repairs it (everything reachable, exits on walkable squares), with a fallback generator if the AI answer is unusable. The web app paints it per pixel: grass, dirt, cobbles, planks, flagstones, water with shorelines, roofs, trees and 60+ kinds of props, all original artwork in code.
 
+## A bigger world: villages, cities and side jobs
+
+After the first turn of a campaign, the app sketches the region around your home in the background. This also happens once for campaigns you already have.
+The sketch has 8-11 places: cities, towns, villages, and adventure sites such as ruins, caves and towers.
+Each place has a rumour, and the settlements have side jobs from people who live there.
+- They show up on the region map, and nearby ones get a real road out of town.
+- The **Journal** lists them under **Jobs & rumours**, with who offers each job and what it pays. "Ask about it" or "Go there" puts the line in your message box.
+- The DM knows them. It offers jobs naturally when you ask around, and you take one by agreeing to it.
+- A place you have only heard of is fully made (people, exits, map) the first time you go there or zoom in on it. It stays true to the rumours.
+
+The 👥 button on the map switches between everyone, only you, and nobody, so you can see the map itself. During a fight everyone is always shown.
+
 ## Walking around freely
 
 Outside fights you can walk anywhere on the map, as far as you like. The DM stays quiet while you do.

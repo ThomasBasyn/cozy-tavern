@@ -331,7 +331,7 @@
         {#if tab === "scene"}<ScenePanel {c} onAct={act} reload={loadCampaign} />
         {:else if tab === "hero" && c.hero}<HeroPanel {c} />
         {:else if tab === "gear" && c.hero}{#key turns.length}<GearPanel heroId={c.hero.id} {busy} onChange={loadCampaign} />{/key}
-        {:else if tab === "journal"}<JournalPanel {c} />
+        {:else if tab === "journal"}<JournalPanel {c} onAction={act} />
         {:else if tab === "table"}<TablePanel {c} reload={loadCampaign} {busy} />{/if}
       </div>
     </aside>

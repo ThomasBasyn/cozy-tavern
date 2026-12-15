@@ -12,7 +12,7 @@ import { and, asc, desc, eq, gt, ilike, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { db } from "../db/client.js";
 import {
-  campaigns, campaignCharacters, characters, dmPersonas, facts, gameSessions, houseRules, journalEntries, locationConnections,
+  campaigns, campaignCharacters, characters, dmPersonas, facts, gameSessions, houseRules, journalEntries, locationConnections, locations,
   npcMemories, npcs, questUpdates, quests, rolls, steeringNotes, turns,
 } from "../db/schema.js";
 import { levelForXp } from "@cozytavern/rules";
@@ -28,6 +28,7 @@ import { addToFight, combatView, encounterOf, finishFight, portraitsOf, refreshH
 import { advance, all, current, say, syncHeroOut, up, type Env } from "./combat/engine.js";
 import type { Encounter } from "./combat/types.js";
 import { autoPaint, facesBusy, facesReady, turnsSinceMoment } from "./art.js";
+import { ensureGazetteer, expandStub, isStub, sideContentBlock } from "./gazetteer.js";
 
 /** Tools the DM can't use while a fight runs on the board (the board does these). */
 const FIGHT_LOCKED = new Set(["hero_attack", "enemy_attack", "damage_foe", "cast_spell", "death_save", "move_hero", "enter_location"]);
@@ -98,6 +99,7 @@ CANON (very important)
 - The LOCATION block is canon. Never contradict it: same layout, same people, same objects. Things only change when the story changes them, and then you must log it in finish_turn.world_events with a reason.
 - Before the hero moves to ANOTHER place, call enter_location (exit_label for a known exit, or new_place for somewhere new) and describe what it returns.
 - When the player walks off the edge of the map ("I leave X and head south"), they really leave: call enter_location in that same turn (a known exit or place that lies that way, or new_place for what lies that way: a road, the next village, the wilds) and narrate the short journey. Don't stop them unless something in the story truly blocks the way.
+- The world is bigger than the main story. SIDE JOBS HERE are things people in this place need help with: let them come up naturally (a notice board, a worried local, the giver asking when the hero looks idle or asks around for work), never forced, at most one new offer per scene. When the hero takes one, add it with quest_updates using its exact title and status "active". OTHER PLACES are real places with their own rumours: mention them when the hero asks for directions, news or work, and travel there with enter_location using their exact name.
 - Already-visited places keep their description: returning to a place shows it as it was, plus logged changes. To go back somewhere, use the exit that leads there (see "-> place" in the exits), or new_place with that place's exact name.
 
 COMBAT AND RESOURCES
@@ -206,6 +208,7 @@ async function buildContext(play: NonNullable<Awaited<ReturnType<typeof loadPlay
     heroBlock(build, state, sheet),
     qs.length ? `ACTIVE QUESTS: ${qs.map((q) => `${q.isCurrentObjective ? "[CURRENT] " : ""}${q.title}${q.description ? ` - ${q.description}` : ""}`).join(" | ")}` : "ACTIVE QUESTS: none yet.",
     fs.length ? `OPEN THREADS / FACTS:\n${fs.reverse().map((f) => `- (${f.kind}) ${f.text}`).join("\n")}` : "",
+    await sideContentBlock(c.id, locationId).catch(() => ""),
   ].filter(Boolean).join("\n\n");
 
   return { system, state: state2, sheet, canon };
@@ -363,6 +366,11 @@ Narrate how the fight breaks out and exactly these results (no other hits, misse
         return r.message;
       },
       enterLocation: async (args) => {
+        // a place the hero only heard of becomes real the first time they arrive
+        const arriveAt = async (id: string) => {
+          const [l] = await db.select({ name: locations.name, baseData: locations.baseData }).from(locations).where(eq(locations.id, id));
+          if (l && isStub(l)) { emit("status", { text: `Arriving at ${l.name}…` }); await expandStub(id); }
+        };
         const from = locationId ? await locationCanon(locationId) : null;
         // known exit -> existing place?
         if (args.exit_label && from) {
@@ -370,6 +378,7 @@ Narrate how the fight breaks out and exactly these results (no other hits, misse
             .where(and(eq(locationConnections.fromLocationId, from.id), ilike(locationConnections.label, args.exit_label)));
           if (conn?.state && (conn.state as { blocked?: string }).blocked) return `BLOCKED: "${conn.label}" - ${(conn.state as { blocked?: string }).blocked}. The hero can't go this way right now.`;
           if (conn?.toLocationId) {
+            await arriveAt(conn.toLocationId);
             arrivedVia = await backLabel(conn.toLocationId, from.id);
             boardFor(conn.toLocationId).catch(() => null);
             locationId = conn.toLocationId;
@@ -382,6 +391,7 @@ Narrate how the fight breaks out and exactly these results (no other hits, misse
         // a place that already exists by name -> go there, never create a duplicate
         const known = await findLocationByName(c.id, args.new_place?.name);
         if (known && known.id !== from?.id) {
+          await arriveAt(known.id);
           if (from) await linkPlaces(c.id, from.id, known.id, args.exit_label);
           if (from) arrivedVia = await backLabel(known.id, from.id);
           boardFor(known.id).catch(() => null);
@@ -538,6 +548,9 @@ Narrate how the fight breaks out and exactly these results (no other hits, misse
       await facesReady(c.id);
     }
 
+    // the wider world (villages, cities, side jobs) is sketched once, in the background
+    void ensureGazetteer(c.id);
+
     emit("done", {
       turnId: applied.dmTurnId, playerTurnId: applied.playerTurnId, mood: finish.mood, locationId, changes,
       hero: { hp: play.state.hp, tempHp: play.state.tempHp, dead: !!play.state.dead, coinsCp: play.state.coinsCp, xp: play.state.xp ?? 0 },
@@ -673,7 +686,7 @@ async function applyFinish(play: NonNullable<Awaited<ReturnType<typeof loadPlay>
       lines.push(`New quest: ${q.title}`);
     } else if (row.status !== q.status) {
       await db.update(quests).set({ status: q.status }).where(eq(quests.id, row.id));
-      lines.push(`Quest ${q.status}: ${row.title}`);
+      lines.push(row.status === "available" && q.status === "active" ? `Took on: ${row.title}` : `Quest ${q.status}: ${row.title}`);
       if (q.status === "completed") await db.insert(journalEntries).values({ campaignId: c.id, sessionNo, kind: "milestone", text: `Completed "${row.title}": ${q.note}` });
     }
     if (q.current_objective) {

@@ -57,6 +57,13 @@
       "when": 1797328729978,
       "tag": "0007_dm_portraits",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797331545738,
+      "tag": "0008_side_jobs",
+      "breakpoints": true
     }
   ]
 }

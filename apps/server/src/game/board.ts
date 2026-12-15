@@ -15,6 +15,7 @@ import { chat } from "../ai/openrouter.js";
 import { parseJsonLoose, type LocationSpec } from "./world.js";
 import type { Sheet } from "./character.js";
 import type { HeroState } from "./hero.js";
+import { expandStub, spotFrom } from "./gazetteer.js";
 
 export interface BoardState {
   /** token id ("hero", npc id, foe id) -> square */
@@ -100,12 +101,14 @@ async function locationInfo(locId: string) {
   const spec = loc.baseData as unknown as LocationSpec & { scale?: Scale };
   const exits = await db.select().from(locationConnections).where(eq(locationConnections.fromLocationId, locId));
   const here = await db.select({ name: npcs.name }).from(npcs).where(and(eq(npcs.homeLocationId, locId)));
-  const children = await db.select({ id: locations.id, name: locations.name, kind: locations.kind }).from(locations).where(eq(locations.parentLocationId, locId));
+  const children = await db.select({ id: locations.id, name: locations.name, kind: locations.kind, baseData: locations.baseData }).from(locations).where(eq(locations.parentLocationId, locId));
   return { loc, spec, exits, npcNames: here.map((n) => n.name), children };
 }
 
 /** Make the board for a location (AI layout, fallback when that fails). */
 async function generateBoard(locId: string): Promise<void> {
+  // a place you've only heard of gets its full canon first (people, exits, description)
+  await expandStub(locId);
   const info = await locationInfo(locId);
   if (!info) return;
   const { loc, spec, exits, npcNames, children } = info;
@@ -124,7 +127,7 @@ async function generateBoard(locId: string): Promise<void> {
     !big && exits.length ? `Exits (put each in "exits" with this exact label): ${exits.map((e) => `${e.label}${e.direction ? ` [${e.direction}]` : ""}`).join(" | ")}` : "",
     !big && npcNames.length ? `People usually here (put each in "npcs"): ${npcNames.join(" | ")}` : "",
     !big && children.length ? `Buildings that are known places (give them this exact name): ${children.map((c) => c.name).join(" | ")}` : "",
-    big && knownPlaces.length ? `Known places that MUST be on the map with these exact names: ${knownPlaces.map((p) => `${p.name} (${p.kind})`).join(" | ")}` : "",
+    big && knownPlaces.length ? `Known places that MUST be on the map with these exact names (keep the distances and directions roughly right; 1 day on foot is about 6 squares): ${children.map((p) => `${p.name} (${p.kind}${(p.baseData as { where?: string }).where ? `, ${(p.baseData as { where?: string }).where}` : ""})`).join(" | ")}` : "",
     `WORLD NOTES: ${(camp?.notes || camp?.prompt || "").slice(0, 1800)}`,
   ].filter(Boolean).join("\n\n");
 
@@ -144,6 +147,23 @@ async function generateBoard(locId: string): Promise<void> {
     if (p) p.link = c.id;
     const b = board.objects.find((o) => (o.t === "building" || o.t === "door") && o.n?.toLowerCase() === c.name.toLowerCase());
     if (b) b.link = c.id;
+  }
+  // region/world: every known place is on the map, even when the drawing forgot one
+  if (big) {
+    const missing = children.filter((c) => !board!.places.some((p) => p.link === c.id));
+    if (missing.length) {
+      const homeChild = children.find((c) => (c.baseData as { where?: string }).where === "" && board!.places.some((p) => p.link === c.id))
+        ?? children.find((c) => board!.places.some((p) => p.link === c.id && !(c.baseData as { direction?: string }).direction));
+      const hp = homeChild ? board.places.find((p) => p.link === homeChild.id) : undefined;
+      const anchor = hp ? { x: hp.x, y: hp.y } : { x: Math.floor(board.w / 2), y: Math.floor(board.h / 2) };
+      for (const c of missing) {
+        const bd = c.baseData as { direction?: string; days?: number };
+        const want = bd.direction ? spotFrom(anchor, bd.direction, bd.days ?? 1) : anchor;
+        const free = nearestFree(board, { x: Math.max(2, Math.min(board.w - 3, want.x)), y: Math.max(2, Math.min(board.h - 3, want.y)) });
+        board.places.push({ name: c.name, kind: placeKind(c.kind), x: free.x, y: free.y, link: c.id });
+      }
+      settlePlaces(board);
+    }
   }
   const state: BoardState = { tokens: {}, explored: "" };
   await db.insert(boards).values({
@@ -333,8 +353,14 @@ export async function ensureParent(campaignId: string, locId: string): Promise<s
   return parentId;
 }
 
-/** Put a newly linked child on an existing parent board (a building or a place marker). */
-async function addChildToBoard(parentId: string, child: { id: string; name: string; kind: string }) {
+const PLACE_KINDS = new Set(["city", "town", "village", "hamlet", "castle", "tower", "ruin", "cave", "camp"]);
+function placeKind(kind: string): Board["places"][number]["kind"] {
+  const k = kind.toLowerCase();
+  return (PLACE_KINDS.has(k) ? k : scaleOf(kind) === "town" ? "town" : /ruin|tomb|crypt|chapel|shrine/.test(k) ? "ruin" : /cave|mine|lair/.test(k) ? "cave" : /tower/.test(k) ? "tower" : /keep|fort|castle/.test(k) ? "castle" : /camp/.test(k) ? "camp" : "village") as Board["places"][number]["kind"];
+}
+
+/** Put a newly linked child on an existing parent board (a building or a place marker). `at`: where on a region map. */
+export async function addChildToBoard(parentId: string, child: { id: string; name: string; kind: string }, at?: Spot) {
   const [row] = await db.select().from(boards).where(eq(boards.locationId, parentId));
   if (!row) return;
   const board = row.baseGrid as unknown as Board;
@@ -344,8 +370,9 @@ async function addChildToBoard(parentId: string, child: { id: string; name: stri
     const p = board.places.find((x) => x.name.toLowerCase() === lname);
     if (p) p.link = child.id;
     else {
-      const free = nearestFree(board, { x: Math.floor(board.w / 2) + (hashString(child.id) % 9) - 4, y: Math.floor(board.h / 2) + (hashString(child.name) % 7) - 3 });
-      board.places.push({ name: child.name, kind: scaleOf(child.kind) === "town" ? "town" : "village", x: free.x, y: free.y, link: child.id });
+      const want = at ?? { x: Math.floor(board.w / 2) + (hashString(child.id) % 9) - 4, y: Math.floor(board.h / 2) + (hashString(child.name) % 7) - 3 };
+      const free = nearestFree(board, { x: Math.max(2, Math.min(board.w - 3, want.x)), y: Math.max(2, Math.min(board.h - 3, want.y)) });
+      board.places.push({ name: child.name, kind: placeKind(child.kind), x: free.x, y: free.y, link: child.id });
       settlePlaces(board);
     }
   } else {

@@ -43,11 +43,15 @@ export interface CampaignView {
     image: string | null; imagePending: boolean;
   };
   foes: Foe[];
-  quests: { id: string; title: string; description: string; status: string; current: boolean }[];
+  /** status "available": a side job offered somewhere (not taken yet) */
+  quests: { id: string; title: string; description: string; status: string; current: boolean; giver: string | null; reward: string | null; placeId: string | null; place: string | null }[];
   facts: { id: string; kind: string; text: string }[];
   journal: { id: string; kind: string; session: number; text: string; at: string }[];
   npcs: { id: string; name: string; appearance: string; attitude: number; alive: boolean; companion: boolean; here: boolean; voice: string | null; portrait: string | null }[];
-  places: { id: string; name: string; kind: string }[];
+  /** heardOf: known from rumours, not visited yet */
+  places: { id: string; name: string; kind: string; heardOf: boolean; where: string; rumour: string; big: boolean }[];
+  /** ids of the place the hero is in and the places around it */
+  around: string[];
   houseRules: { id: string; text: string; active: boolean }[];
   steering: { id: string; text: string }[];
 }

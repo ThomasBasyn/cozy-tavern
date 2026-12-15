@@ -44,6 +44,16 @@
   let view = { s: 1, x: 0, y: 0 };
   let size = { w: 300, h: 300, dpr: 1 };
   let hover = $state<Spot | null>(null);
+  /** who is drawn on the map: everyone, only your hero, or nobody (to see the map itself). Fights always show everyone. */
+  type Show = "all" | "me" | "none";
+  const SHOW_NEXT: Record<Show, Show> = { all: "me", me: "none", none: "all" };
+  const SHOW_LABEL: Record<Show, string> = { all: "Showing everyone (tap: only you)", me: "Showing only you (tap: nobody)", none: "Characters hidden (tap: show everyone)" };
+  let show = $state<Show>((() => { try { return (localStorage.getItem("ct.show") as Show) || "all"; } catch { return "all"; } })());
+  function cycleShow() {
+    show = SHOW_NEXT[show];
+    try { localStorage.setItem("ct.show", show); } catch { /* private mode */ }
+    schedule();
+  }
   let selected = $state<{ spot: Spot; title: string; sub?: string; actions: Action[] } | null>(null);
   let message = $state("");
   let fittedKey = "";
@@ -53,6 +63,7 @@
   const big = $derived(b.scale === "region" || b.scale === "world");
   const hero = $derived(data.tokens.find((t) => t.kind === "hero") ?? null);
   const fight = $derived(data.combat && data.combat.status === "active" ? data.combat : null);
+  const shownTokens = $derived(fight || show === "all" ? data.tokens : show === "me" ? data.tokens.filter((t) => t.kind === "hero") : []);
   // in a fight you only move on your own turn
   const free = $derived(!fight && !!data.movement.free);
   const budget = $derived(fight && !fight.yourTurn ? 0 : free ? 100_000 : Math.max(0, data.movement.speedFt - data.movement.usedFt));
@@ -80,7 +91,7 @@
     });
   });
   // redraw on any state change
-  $effect(() => { data; hover; selected; reachable; explored; targeting; schedule(); });
+  $effect(() => { data; hover; selected; reachable; explored; targeting; shownTokens; schedule(); });
 
   /** Squares of the spell area being aimed (hover, or the picked point). */
   const areaPreview = $derived.by(() => {
@@ -219,7 +230,7 @@
     if (!big) for (const [label, e] of Object.entries(b.exits)) drawExit(ctx, label, e, T);
 
     // tokens
-    for (const t of data.tokens) drawToken(ctx, t, T);
+    for (const t of shownTokens) drawToken(ctx, t, T);
     ctx.restore();
 
     // coordinates along the edges (like a real battle map)
@@ -424,7 +435,7 @@
     let title = "", sub = "";
 
     // what is here?
-    const token = data.tokens.find((t) => t.x === s.x && t.y === s.y);
+    const token = shownTokens.find((t) => t.x === s.x && t.y === s.y);
     const exit = Object.entries(b.exits).find(([, p]) => p.x === s.x && p.y === s.y);
     const poi = Object.entries(b.pois).find(([, p]) => p.x === s.x && p.y === s.y);
     const place = b.places.find((p) => Math.abs(p.x - s.x) <= (p.kind === "city" ? 1 : 0) && Math.abs(p.y - s.y) <= (p.kind === "city" ? 1 : 0));
@@ -507,6 +518,7 @@
       <button class="ghost sq" title="Zoom out" onclick={() => zoomBy(1 / 1.3)}>−</button>
       <button class="ghost sq" title="Show the whole map" onclick={() => { fit(); userMoved = true; }}>▢</button>
       {#if hero}<button class="ghost sq" title="Center on your hero" onclick={() => center(hero!)}>◎</button>{/if}
+      {#if !fight && data.tokens.length}<button class="ghost sq who" class:off={show !== "all"} title={SHOW_LABEL[show]} aria-label={SHOW_LABEL[show]} onclick={cycleShow}>{show === "all" ? "👥" : show === "me" ? "👤" : "🚫"}</button>{/if}
     </div>
   </div>
 
@@ -551,6 +563,8 @@
   .zoom { pointer-events: auto; display: flex; gap: 0.25rem; flex-wrap: wrap; justify-content: flex-end; }
   .sq { width: 2rem; height: 2rem; padding: 0; justify-content: center; background: rgba(18,12,8,0.85); font-size: 0.95rem; letter-spacing: 0; }
   .move { position: absolute; left: 24px; bottom: 10px; background: rgba(18,12,8,0.85); border: 1px solid var(--gold-dim); color: var(--gold); border-radius: 99px; padding: 0.2rem 0.7rem; font-size: 0.8rem; }
+  .who { font-size: 0.95rem; }
+  .who.off { border-color: var(--gold-dim); background: #2c2119; }
   .move.none { border-color: var(--line); color: var(--ink-faint); }
   .freebar { display: flex; align-items: center; gap: 0.5rem; padding: 0.15rem 0.2rem 0.15rem 0.7rem; }
   .sneak { padding: 0.1rem 0.55rem; font-size: 0.72rem; background: #2c2119; color: var(--ink-dim); border: 1px solid var(--line); border-radius: 99px; }
